@@ -1,0 +1,244 @@
+"""Controlled end-to-end collection: no external services or network."""
+
+from copy import deepcopy
+from datetime import datetime
+
+import pymupdf
+import pytest
+
+import discovery
+import extraction
+import integrations
+from domain.analysis import reprocess
+from storage import connect
+from tests.fixtures.sample import sample_pdf
+from tests.test_decision import JOB, PROFILE
+
+NOW = datetime.fromisoformat("2026-12-18T10:00:00-03:00").timestamp()
+SOURCE = {
+    "id": "example",
+    "enabled": True,
+    "adapter": "html",
+    "listing_url": "https://example.org/list",
+    "allowed_domains": ["example.org"],
+    "link_selector": "a.notice",
+    "interval_minutes": 120,
+}
+
+
+@pytest.fixture
+def scenario(tmp_path, monkeypatch):
+    for name in (
+        "HERMES_URL",
+        "HERMES_KEY",
+        "HERMES_MODEL",
+        "JOBOPS_URL",
+        "JOBOPS_USER",
+        "JOBOPS_PASSWORD",
+        "DISCORD_WEBHOOK_URL",
+    ):
+        monkeypatch.setenv(name, "fake")
+    state = {
+        "time": NOW,
+        "pdf": sample_pdf(),
+        "ocr": 0,
+        "classify": 0,
+        "import": 0,
+        "notify": 0,
+        "hermes_failure": False,
+        "discord_failure": False,
+        "retification": False,
+    }
+    profile = {**deepcopy(PROFILE), "id": "dentista", "source_ids": []}
+
+    def get(self, url, etag=None, last_modified=None):
+        if url.endswith("/list"):
+            content, kind = (
+                b'<a class="notice" href="/edital.pdf">Edital</a>',
+                "text/html",
+            )
+        else:
+            assert url == "https://example.org/edital.pdf"
+            content, kind = state["pdf"], "application/pdf"
+        return {
+            "url": url,
+            "content": content,
+            "content_type": kind,
+            "etag": None,
+            "last_modified": None,
+            "unchanged": False,
+        }
+
+    def ocr(page, deadline):
+        state["ocr"] += 1
+        return (
+            "A1, Cirurgião-dentista, Odontopediatria, Porto Alegre/RS, presencial, 20h"
+        )
+
+    def classify(pages, keywords):
+        state["classify"] += 1
+        if state["hermes_failure"]:
+            raise integrations.RetryableError("temporary")
+        item = deepcopy(JOB)
+        item["evidence"][0]["text"] = (
+            "Prefeitura Exemplo - Edital 42/2026 - abertura de processo seletivo"
+        )
+        item["evidence"][2]["text"] = "Inscrições de 10/12/2026 até 15/01/2027"
+        if state["retification"]:
+            item["publication_type"] = "retificacao"
+            item["evidence"].append({"page": 1, "text": "Retificação"})
+        return [item]
+
+    def import_job(job):
+        state["import"] += 1
+        return "jobops-id"
+
+    def notify(job):
+        state["notify"] += 1
+        if state["discord_failure"]:
+            raise integrations.RetryableError("temporary")
+        return "discord-id"
+
+    monkeypatch.setattr(discovery.PublicHTTPClient, "get", get)
+    monkeypatch.setattr(extraction, "_ocr", ocr)
+    monkeypatch.setattr(integrations, "classify", classify)
+    monkeypatch.setattr(integrations, "import_job", import_job)
+    monkeypatch.setattr(integrations, "notify", notify)
+    return tmp_path / "collector.db", deepcopy(SOURCE), profile, state
+
+
+def count(db, table):
+    return db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+
+
+def test_restart_reprocess_and_two_profiles(scenario):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    clock = lambda: state["time"]
+    other = {
+        **deepcopy(profile),
+        "id": "odontopediatria",
+        "keywords": ["odontopediatria"],
+    }
+    db = connect(path)
+    run_once(db, [source], [profile, other], clock)
+    assert (count(db, "versions"), count(db, "jobs"), count(db, "matches")) == (1, 1, 2)
+    assert (state["ocr"], state["classify"], state["import"], state["notify"]) == (
+        1,
+        1,
+        1,
+        1,
+    )
+    db.close()
+    db = connect(path)
+    run_once(db, [source], [profile, other], clock)
+    assert (
+        count(db, "versions"),
+        state["ocr"],
+        state["classify"],
+        state["import"],
+        state["notify"],
+    ) == (1, 1, 1, 1, 1)
+    changed = deepcopy(profile)
+    changed["weights"]["priority_role"] = 45
+    reprocess(db, changed, {"example"}, clock())
+    drain(db, [source], [changed, other], clock)
+    assert count(db, "matches") == 3
+    assert (state["ocr"], state["classify"], state["import"], state["notify"]) == (
+        1,
+        1,
+        1,
+        1,
+    )
+    db.close()
+
+
+def test_retries_preserve_completed_steps(scenario):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    clock = lambda: state["time"]
+    db = connect(path)
+    state["hermes_failure"] = True
+    run_once(db, [source], [profile], clock)
+    assert (state["ocr"], state["classify"], state["import"]) == (1, 1, 0)
+    state["hermes_failure"] = False
+    state["discord_failure"] = True
+    state["time"] += 31
+    drain(db, [source], [profile], clock)
+    assert (state["ocr"], state["classify"], state["import"], state["notify"]) == (
+        1,
+        2,
+        1,
+        1,
+    )
+    state["discord_failure"] = False
+    state["time"] += 31
+    drain(db, [source], [profile], clock)
+    assert (state["ocr"], state["classify"], state["import"], state["notify"]) == (
+        1,
+        2,
+        1,
+        2,
+    )
+    db.close()
+
+
+def test_retification_same_url_requires_review(scenario):
+    from cli.worker import run_once
+
+    path, source, profile, state = scenario
+    clock = lambda: state["time"]
+    db = connect(path)
+    run_once(db, [source], [profile], clock)
+    with pymupdf.open(stream=state["pdf"], filetype="pdf") as doc:
+        doc[0].insert_text((50, 110), "Retificação")
+        state["pdf"] = doc.tobytes()
+    state["retification"] = True
+    run_once(db, [source], [profile], clock)
+    assert count(db, "versions") == 2
+    assert count(db, "jobs") == 1
+    assert (
+        db.execute("SELECT count(*) FROM reviews WHERE action IS NULL").fetchone()[0]
+        >= 1
+    )
+    assert (state["import"], state["notify"]) == (1, 1)
+    db.close()
+
+
+def test_replaced_pdf_blocks_pending_delivery_until_reanalysis(scenario, monkeypatch):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    monkeypatch.delenv("JOBOPS_URL")
+    run_once(db, [source], [profile], lambda: NOW)
+    assert count(db, "deliveries") == 1 and state["import"] == 0
+    with pymupdf.open(stream=state["pdf"], filetype="pdf") as doc:
+        doc[0].insert_text((50, 110), "Versão atualizada")
+        state["pdf"] = doc.tobytes()
+    from discovery.collector import discover
+
+    discover(db, source, NOW + 10)
+    drain(db, [source], [profile], lambda: NOW + 10, stages=["fetch"])
+    monkeypatch.setenv("JOBOPS_URL", "fake")
+    drain(db, [source], [profile], lambda: NOW + 10, stages=["deliver"])
+    assert state["import"] == 0
+    drain(db, [source], [profile], lambda: NOW + 10)
+    assert state["import"] == 1 and state["notify"] == 1
+    db.close()
+
+
+def test_two_sources_share_one_delivery(scenario, monkeypatch):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    sources = [source, dict(source, id="other")]
+    monkeypatch.delenv("JOBOPS_URL")
+    run_once(db, sources, [profile], lambda: NOW)
+    monkeypatch.setenv("JOBOPS_URL", "fake")
+    drain(db, sources, [profile], lambda: NOW)
+    assert count(db, "jobs") == 1 and state["import"] == 1 and state["notify"] == 1
+    db.close()

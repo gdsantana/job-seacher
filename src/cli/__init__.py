@@ -1,8 +1,15 @@
 """Command line entry point for the collector."""
 
 import argparse
+import json
+import sqlite3
+import sys
+import time
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+from urllib3.exceptions import HTTPError
 
 from discovery import ADAPTERS, DiscoveryError
 from domain.config import load_config
@@ -19,13 +26,35 @@ def parser():
         dest="action", required=True
     )
     sources.add_parser("list")
-    sources.add_parser("test").add_argument("source")
+    for name in ("test", "run"):
+        sources.add_parser(name).add_argument("source")
+    profiles = commands.add_parser("profiles").add_subparsers(
+        dest="action", required=True
+    )
+    profiles.add_parser("reprocess").add_argument("profile")
+    reviews = commands.add_parser("review").add_subparsers(dest="action", required=True)
+    reviews.add_parser("list")
+    for name in ("approve", "archive"):
+        command = reviews.add_parser(name)
+        command.add_argument("id", type=int)
+        command.add_argument("--author", required=True)
+        command.add_argument("--reason", required=True)
+    deliveries = commands.add_parser("deliveries").add_subparsers(
+        dest="action", required=True
+    )
+    reconcile = deliveries.add_parser("reconcile")
+    reconcile.add_argument("id", type=int)
+    reconcile.add_argument("--author", required=True)
+    reconcile.add_argument("--reason", required=True)
+    choice = reconcile.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--reference")
+    choice.add_argument("--absent", action="store_true")
+    commands.add_parser("serve")
     return app
 
 
 def main(argv=None):
-    app = parser()
-    args = app.parse_args(argv)
+    args = parser().parse_args(argv)
     try:
         sources, profiles = load_config(args.config, ADAPTERS)
         if args.command == "config":
@@ -33,34 +62,90 @@ def main(argv=None):
                 f"Configuração válida. Fontes: {len(sources)}. Perfis: {len(profiles)}."
             )
             return 0
-        if args.action == "test":
+        if args.command == "sources" and args.action in ("test", "run"):
             source = next((s for s in sources if s["id"] == args.source), None)
             if not source or not source.get("adapter"):
-                raise ValueError(
-                    "Fonte desconhecida ou ainda sem configuração de acesso."
-                )
-            batch = ADAPTERS[source["adapter"]](source).discover(source, None)
-            print(f"{len(batch['references'])} referências")
-            for ref in batch["references"][:5]:
-                print(ref["url"].split("?")[0], len(ref["attachments"]), "anexos")
-            return 0
+                print("Fonte desconhecida ou sem configuração.", file=sys.stderr)
+                return 1
+            if args.action == "test":
+                batch = ADAPTERS[source["adapter"]](source).discover(source, None)
+                print(f"{len(batch['references'])} referências")
+                for ref in batch["references"][:5]:
+                    url = urlsplit(ref["url"])
+                    print(
+                        urlunsplit((url.scheme, url.hostname or "", url.path, "", "")),
+                        len(ref["attachments"]),
+                        "anexos",
+                    )
+                return 0
+            if not source.get("enabled"):
+                print("Fonte desativada.", file=sys.stderr)
+                return 1
+        if args.command == "profiles":
+            profile = next((p for p in profiles if p["id"] == args.profile), None)
+            if not profile or not profile.get("enabled"):
+                print("Perfil desconhecido ou desativado.", file=sys.stderr)
+                return 1
         args.db.parent.mkdir(parents=True, exist_ok=True)
+        if args.command == "serve":
+            from cli.worker import serve
+
+            serve(args.db, sources, profiles)
+            return 0
         with closing(connect(args.db)) as db:
-            for source in sources:
-                row = db.execute(
-                    "SELECT datetime(last_success,'unixepoch'),last_error FROM sources WHERE id=?",
-                    (source["id"],),
-                ).fetchone()
-                status = "ativa" if source["enabled"] else "desativada"
-                print(
-                    source["id"],
-                    status,
-                    f"{source['interval_minutes']}min",
-                    "sucesso UTC",
-                    row[0] if row else "-",
-                    "erro",
-                    row[1] if row else "-",
+            if args.command == "sources" and args.action == "list":
+                for source in sources:
+                    row = db.execute(
+                        "SELECT datetime(last_success,'unixepoch'),last_error FROM sources WHERE id=?",
+                        (source["id"],),
+                    ).fetchone()
+                    print(
+                        source["id"],
+                        "ativa" if source["enabled"] else "desativada",
+                        f"{source['interval_minutes']}min",
+                        "sucesso UTC",
+                        row[0] if row else "-",
+                        "erro",
+                        "registrado" if row and row[1] else "-",
+                    )
+            elif args.command == "sources":
+                from cli.worker import run_once
+
+                return 1 if run_once(db, [source], profiles, time.time) else 0
+            elif args.command == "profiles":
+                from cli.worker import drain
+                from domain.analysis import reprocess
+
+                reprocess(
+                    db,
+                    profile,
+                    {s["id"] for s in sources if s.get("enabled")},
+                    time.time(),
                 )
-    except (ValueError, DiscoveryError) as exc:
-        app.error(str(exc))
-    return 0
+                drain(db, sources, profiles, time.time)
+            elif args.command == "review":
+                from cli.review import list_pending, resolve
+
+                if args.action == "list":
+                    for item in list_pending(db):
+                        print(json.dumps(item, ensure_ascii=False))
+                else:
+                    resolve(
+                        db, args.id, args.action, args.author, args.reason, time.time()
+                    )
+            elif args.command == "deliveries":
+                from integrations.delivery import reconcile_delivery
+
+                reconcile_delivery(
+                    db, args.id, time.time(), args.reference, args.author, args.reason
+                )
+        return 0
+    except KeyboardInterrupt:
+        print("Operação interrompida.", file=sys.stderr)
+        return 130
+    except (sqlite3.Error, DiscoveryError, HTTPError, OSError, ValueError) as exc:
+        print(
+            f"Operação falhou ({type(exc).__name__}). Verifique a configuração e as pendências.",
+            file=sys.stderr,
+        )
+        return 1

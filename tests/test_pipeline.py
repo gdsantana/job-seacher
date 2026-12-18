@@ -312,3 +312,68 @@ def test_disabled_and_failing_sources_do_not_block_healthy(scenario, monkeypatch
     error = db.execute("SELECT last_error FROM sources WHERE id='broken'").fetchone()[0]
     assert error == "LayoutError"
     db.close()
+
+
+@pytest.mark.parametrize(
+    "failure", ["unreadable", "city", "deadline", "json", "evidence"]
+)
+def test_bad_inputs_go_to_review_without_publication(scenario, monkeypatch, failure):
+    from cli.review import list_pending
+    from cli.worker import run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    classify = integrations.classify
+
+    def invalid(*args):
+        raise ValueError("invalid input")
+
+    def incomplete(pages, keywords):
+        job = classify(pages, keywords)[0]
+        if failure == "evidence":
+            job["evidence"][0]["text"] = "trecho inventado"
+        else:
+            job[failure] = None
+        return [job]
+
+    if failure == "unreadable":
+        monkeypatch.setattr(extraction, "_ocr", invalid)
+    else:
+        monkeypatch.setattr(
+            integrations, "classify", invalid if failure == "json" else incomplete
+        )
+    run_once(db, [source], [profile], lambda: NOW)
+    assert list_pending(db)
+    assert state["import"] == state["notify"] == 0
+    db.close()
+
+
+def test_model_cannot_override_source_or_priority(scenario, monkeypatch):
+    from cli.worker import run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    classify = integrations.classify
+
+    def injection(pages, keywords):
+        job = classify(pages, keywords)[0]
+        return [
+            dict(
+                job,
+                source_url="https://wrong.example/",
+                decision="import_and_notify",
+                score=100,
+            )
+        ]
+
+    monkeypatch.setattr(integrations, "classify", injection)
+    imported = []
+    monkeypatch.setattr(
+        integrations, "import_job", lambda job: imported.append(job) or "confirmed"
+    )
+    profile["accepted_modalities"] = ["remoto"]
+    run_once(db, [source], [profile], lambda: NOW)
+    assert imported[0]["source_url"] == "https://example.org/edital.pdf"
+    assert imported[0]["score"] == 80 and imported[0]["decision"] == "import"
+    assert state["notify"] == 0
+    db.close()

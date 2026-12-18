@@ -2,13 +2,15 @@
 
 [Ordem de execução](../../README.md) · [Contrato do Discord](../integracoes.md) · [Recuperação](../persistencia.md)
 
+[Evidências e limites desta etapa](../retomada.md)
+
 **Entrada** — importação confirmada do plano 05. Usar um receptor simulado de webhook e começar com banco e destinos de teste conhecidos. Manter envios reais desativados.
 
 ## Execução
 
-- [ ] **6.1** Implementar a mensagem consolidada por vaga, com motivo, município, instituição, cargo, prazo e fonte original. Conferir prioridade, vigência e confirmação do JobOps imediatamente antes de enviar.
-- [ ] **6.2** Registrar confirmação e referência externa. Implementar espera para falha transitória comprovada, revisão após esgotamento e reconciliação de envio incerto.
-- [ ] **6.3** Executar a mesma listagem duas vezes, reiniciando o coletor entre elas. Usar o [edital 42/2026](../processamento.md) e medir totais acumulados no coletor e nos destinos.
+- [x] **6.1** Implementar a mensagem consolidada por vaga, com motivo, município, instituição, cargo, prazo e fonte original. Conferir prioridade, vigência e confirmação do JobOps imediatamente antes de enviar.
+- [x] **6.2** Registrar confirmação e referência externa. Implementar espera para falha transitória comprovada, revisão após esgotamento e reconciliação de envio incerto.
+- [x] **6.3** Executar a mesma listagem duas vezes, reiniciando o coletor entre elas. Usar o [edital 42/2026](../processamento.md) e medir totais acumulados no coletor e nos destinos.
 
 | Execução | Versões do PDF | OCR da página 4 | Classificações | Vagas no JobOps | Alertas recebidos no simulador |
 |---|---:|---:|---:|---:|---:|

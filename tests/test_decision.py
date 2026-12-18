@@ -163,3 +163,32 @@ def test_future_dates_and_unsupported_deadline_hour():
     assert decide(JOB, PROFILE, PAGES, future)["decision"] == "review"
     with pytest.raises(ValueError, match="horário"):
         decide({**JOB, "deadline": "2027-01-15T17:00:00-03:00"}, PROFILE, PAGES, NOW)
+
+
+@pytest.mark.parametrize("publication", ["resultado", "convocação", "homologação"])
+def test_non_opening_archived_even_with_future_deadline(publication):
+    page = {"page": 11, "text": publication}
+    job = {**JOB, "publication_type": publication, "evidence": [*JOB["evidence"], page]}
+    assert decide(job, PROFILE, [*PAGES, page], NOW)["decision"] == "archive"
+
+
+def test_two_roles_in_two_cities_and_role_specific_exclusion():
+    second = {"page": 5, "text": "B2, Dentista, Canoas/RS, presencial, 20h"}
+    pages = [*PAGES, second]
+    other = {
+        **JOB,
+        "role": "Dentista",
+        "specialty": None,
+        "role_code": "B2",
+        "city": "Canoas",
+        "evidence": [PAGES[0], second, PAGES[2]],
+    }
+    profile = {**PROFILE, "excluded_terms": ["odontopediatria"]}
+    first_result = decide(JOB, profile, pages, NOW)
+    second_result = decide(other, profile, pages, NOW)
+    assert first_result["identity_key"] != second_result["identity_key"]
+    assert (
+        first_result["decision"] == "archive" and second_result["decision"] == "review"
+    )
+    with pytest.raises(ValueError, match="city sem evidência"):
+        decide({**other, "city": "Porto Alegre"}, profile, pages, NOW)

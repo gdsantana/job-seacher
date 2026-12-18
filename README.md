@@ -2,7 +2,21 @@
 
 Encontrar oportunidades em editais e páginas de recrutamento, reunir as vagas no JobOps e avisar pelo Discord quando valer a pena agir. O Hermes interpreta os trechos selecionados. O coletor decide o que importar e quando avisar.
 
-**Estado atual — planejamento.** Este repositório contém o [handoff original](handoff-vagas-odontologia-v2.md) e a especificação para implementação. Os caminhos de código, comandos e exemplos abaixo descrevem o projeto futuro. A seção 7 do handoff prevalece em caso de conflito. Odontologia é o primeiro perfil de busca.
+**MVP em implementação.** O coletor já roda localmente. A prova com edital fictício usou Tesseract e JobOps reais, com Hermes e Discord simulados. As fontes reais estão desativadas. Comece pelo [registro de retomada](docs/retomada.md) para ver os testes, as pendências e o próximo passo. O [handoff original](handoff-vagas-odontologia-v2.md) continua como referência de escopo, com prioridade para a seção 7.
+
+## Executar localmente
+
+Na raiz do repositório, com Python 3.12 ou superior e uv, execute os comandos abaixo. O OCR local requer o executável Tesseract com o idioma português. A imagem Docker já inclui os dois.
+
+```sh
+uv sync --frozen
+uv run job-searcher config validate
+uv run job-searcher sources list
+uv run job-searcher status
+uv run pytest -q
+```
+
+Para consultar apenas a listagem pública da prefeitura, use `uv run job-searcher sources test prefeitura_poa`. Esse comando não altera o banco nem publica vagas. Veja [operação e recuperação](docs/retomada.md) antes de habilitar integrações.
 
 ## Onde procurar
 
@@ -17,10 +31,10 @@ Encontrar oportunidades em editais e páginas de recrutamento, reunir as vagas n
 
 ## Ordem de implementação
 
-Começar pelo plano 01. Cada plano indica as tarefas, o teste de saída e a evidência para concluir a etapa. Registrar os resultados no respectivo plano ou vincular um relatório sanitizado. Marcar uma etapa somente depois de verificar a saída.
+A sequência abaixo acompanha o aceite completo de cada plano. Há partes implementadas nas etapas ainda abertas. Cada plano indica as tarefas, o teste de saída e a evidência para concluir a etapa. Registrar os resultados no respectivo plano ou vincular um relatório sanitizado. Marcar uma etapa somente depois de verificar a saída.
 
 - [ ] **01 · [Validar JobOps e Hermes](docs/planos/01-contratos.md)** — confirmar os contratos com dados fictícios e fixar a versão do JobOps.
-- [ ] **02 · [Montar a base do coletor](docs/planos/02-base.md)** — carregar configuração, persistir trabalho e recuperar tarefas interrompidas.
+- [x] **02 · [Montar a base do coletor](docs/planos/02-base.md)** — carregar configuração, persistir trabalho e recuperar tarefas interrompidas.
 - [ ] **03 · [Descobrir documentos](docs/planos/03-descoberta.md)** — testar o conector HTML e identificar o acesso público do Vila Nova.
 - [ ] **04 · [Extrair e classificar](docs/planos/04-classificacao.md)** — demonstrar a decisão por cargo, com evidências, sem efeitos externos de publicação.
 - [ ] **05 · [Importar e revisar](docs/planos/05-jobops.md)** — conferir a vaga no painel e reconciliar resultados incertos.
@@ -30,4 +44,4 @@ Começar pelo plano 01. Cada plano indica as tarefas, o teste de saída e a evid
 
 **Primeiro teste de ponta a ponta.** Uma prefeitura fictícia publica o edital 42/2026. Duas coletas devem resultar em uma vaga com prazo e link no JobOps, uma classificação e um alerta prioritário no destino de teste. O [exemplo completo](docs/processamento.md) fixa a data do teste para que o resultado seja reproduzível.
 
-**Pendências para uso real.** Verificar o portal do Hospital Vila Nova, identificar as outras duas operadoras das UPAs de Porto Alegre e confirmar municípios, modalidades e canal de avisos. É possível desenvolver com exemplos locais enquanto esses dados estiverem pendentes.
+**Pendências para uso real.** Localizar uma listagem pública de vagas do Hospital Vila Nova, identificar as outras duas operadoras das UPAs de Porto Alegre e confirmar municípios, modalidades e canal de avisos. É possível desenvolver com exemplos locais enquanto esses dados estiverem pendentes.

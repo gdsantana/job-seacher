@@ -2,13 +2,15 @@
 
 [Ordem de execução](../../README.md) · [JobOps](../integracoes.md) · [Estados e identidade](../persistencia.md)
 
+[Evidências e limites desta etapa](../retomada.md)
+
 **Entrada** — decisões persistidas no plano 04 e contrato do JobOps testado no plano 01. Usar uma instância isolada e manter a publicação no Discord desligada.
 
 ## Execução
 
-- [ ] **5.1** Implementar o cliente de importação. Mapear os campos para a revisão fixada e definir `skipTailoring: true` explicitamente. Conferir a resposta conforme as evidências do plano 01.
-- [ ] **5.2** Antes do POST, verificar vigência, conflitos e entrega prévia. Registrar envio em andamento. Confirmar o vínculo com a vaga certa e, se prioritária, registrar na mesma transação a notificação pendente.
-- [ ] **5.3** Expor na CLI as ações de revisão e reconciliação abaixo. Exigir autor, data e motivo para mudanças. Preservar evidências originais e impedir que uma aprovação contorne inconsistências de identidade ou prazo.
+- [x] **5.1** Implementar o cliente de importação. Mapear os campos para a revisão fixada e definir `skipTailoring: true` explicitamente. Conferir a resposta conforme as evidências do plano 01.
+- [x] **5.2** Antes do POST, verificar vigência, conflitos e entrega prévia. Registrar envio em andamento. Confirmar o vínculo com a vaga certa e, se prioritária, registrar na mesma transação a notificação pendente.
+- [x] **5.3** Expor na CLI as ações de revisão e reconciliação abaixo. Exigir autor, data e motivo para mudanças. Preservar evidências originais e impedir que uma aprovação contorne inconsistências de identidade ou prazo.
 - [ ] **5.4** Executar a coleta do edital fictício até o painel. Repetir com uma amostra autorizada do Vila Nova quando disponível. Usar uma vaga real apenas se houver oportunidade elegível, identificando claramente qualquer simulação.
 
 ## Operação proposta
@@ -24,9 +26,9 @@
 
 - [ ] A1 aparece em `discovered` com origem `manual`, prazo e link conferidos no painel. Uma segunda execução não faz novo POST.
 - [ ] A1 e B2 com URL idêntica ficam distintos localmente. Confirmar ambos no painel ou demonstrar o conflito em revisão sem perder o primeiro vínculo.
-- [ ] Simular criação remota seguida de timeout. Conferir entrega incerta, zero alertas antecipados e reconciliação sem recriar a vaga.
+- [x] Simular criação remota seguida de timeout. Conferir entrega incerta, zero alertas antecipados e reconciliação sem recriar a vaga.
 - [ ] Substituir o arquivo por uma retificação de prazo. Verificar duas versões vinculadas à mesma vaga, pendência de correção e nenhuma nova abertura.
-- [ ] Revisar uma vaga de 50 pontos e arquivar outra. Verificar autoria e motivo no histórico.
+- [x] Revisar uma vaga de 50 pontos e arquivar outra. Verificar autoria e motivo no histórico.
 
 **Evidência** — registrar contagem local e remota, referência sanitizada e resultado da inspeção do painel. Deixar a notificação de teste isolada dos canais reais.
 

@@ -98,3 +98,25 @@ def test_expired_send_and_missing_config(context, monkeypatch):
         )
     reconcile_delivery(db, 1, 13, None, "operator", "ausência comprovada")
     assert claim(db, "new", 13) is not None
+
+
+def test_discord_confirmation_lost_only_reconciles_notification(context, monkeypatch):
+    db = context
+    calls = []
+    monkeypatch.setattr(
+        integrations, "import_job", lambda job: calls.append("jobops") or "remote"
+    )
+
+    def notify(job):
+        calls.append("discord")
+        raise integrations.UncertainError()
+
+    monkeypatch.setattr(integrations, "notify", notify)
+    schedule(db, 1, 1)
+    dispatch(db, claim(db, "worker", 2), lambda: 3)
+    dispatch(db, claim(db, "worker", 4), lambda: 5)
+    assert claim(db, "worker", 6) is None
+    reconcile_delivery(db, 2, 7, "observed-message", "operador", "encontrado no canal")
+    schedule(db, 1, 8)
+    assert claim(db, "worker", 9) is None
+    assert calls == ["jobops", "discord"]

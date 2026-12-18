@@ -2,13 +2,15 @@
 
 [Ordem de execução](../../README.md) · [Contrato dos conectores](../fontes-e-perfis.md)
 
+[Evidências e limites desta etapa](../retomada.md)
+
 **Entrada** — configuração, fila e armazenamento do plano 02. Começar por uma listagem HTML local com link para o edital fictício.
 
 ## Execução
 
-- [ ] **3.1** Implementar o cliente HTTP compartilhado. Definir limites de tempo, tamanho, redirecionamentos e concorrência por domínio. Validar esquema, host permitido e destino público na conexão e em cada redirecionamento. Recusar endereços locais, privados e de metadados. Respeitar regras de acesso do portal.
-- [ ] **3.2** Implementar `discover` e `fetch` do HTML configurável, com paginação limitada, detecção de ciclos, anexos e indicação de lista vazia. Preservar links de origem e destino.
-- [ ] **3.3** Ligar agenda, `sources test` e `sources run`. Persistir lotes e tarefas antes de avançar o checkpoint. Revalidar páginas e anexos e enfileirar extração apenas para uma versão que ainda precise dela.
+- [x] **3.1** Implementar o cliente HTTP compartilhado. Definir limites de tempo, tamanho, redirecionamentos e concorrência por domínio. Validar esquema, host permitido e destino público na conexão e em cada redirecionamento. Recusar endereços locais, privados e de metadados. Respeitar regras de acesso do portal.
+- [x] **3.2** Implementar `discover` e `fetch` do HTML configurável, com paginação limitada, detecção de ciclos, anexos e indicação de lista vazia. Preservar links de origem e destino.
+- [x] **3.3** Ligar agenda, `sources test` e `sources run`. Persistir lotes e tarefas antes de avançar o checkpoint. Revalidar páginas e anexos e enfileirar extração apenas para uma versão que ainda precise dela.
 - [ ] **3.4** Identificar a página oficial de recrutamento do Hospital Vila Nova. Registrar data da inspeção, URL, domínios de anexos, plataforma, condições de acesso e método de descoberta. Verificar se a página cobre as vagas de interesse das UPAs.
 - [ ] **3.5** Criar amostra sanitizada em `tests/fixtures/vila_nova/`. Reutilizar o adaptador se possível. Se a plataforma exigir outra estratégia pública, documentar a lacuna e testar o adaptador necessário antes da ativação.
 

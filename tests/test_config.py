@@ -73,3 +73,8 @@ def test_invalid_profile(tmp_path, before, after):
     )
     with pytest.raises(ValueError):
         load_config(tmp_path, {"html": object()})
+
+
+def test_unregistered_adapter_fails_before_collection():
+    with pytest.raises(ValueError, match="adaptador desconhecido"):
+        load_config(ROOT / "config", {})

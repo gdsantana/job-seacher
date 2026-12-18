@@ -20,7 +20,7 @@ def test_html_and_invalid():
 def test_mixed_pdf_calls_ocr_only_for_image(monkeypatch):
     calls = []
 
-    def fake_ocr(page, deadline):
+    def fake_ocr(page, deadline, clip):
         calls.append(page.number + 1)
         return "A1 Cirurgião-dentista Odontopediatria Porto Alegre/RS presencial 20h"
 
@@ -29,12 +29,16 @@ def test_mixed_pdf_calls_ocr_only_for_image(monkeypatch):
     assert calls == [4]
     assert pages[0]["method"] == pages[8]["method"] == "text"
     assert "42/2026" in pages[0]["text"] and "15/01/2027" in pages[8]["text"]
-    assert pages[3]["method"] == "ocr" and "20h" in pages[3]["text"]
+    assert (
+        pages[3]["method"] == "ocr"
+        and "20h" in pages[3]["text"]
+        and "Odontopediatria" in pages[3]["text"]
+    )
     assert pages[1]["text"] == ""
 
 
 def test_ocr_failure_is_sanitized(monkeypatch):
-    def fail(page, deadline):
+    def fail(page, deadline, clip):
         raise OSError("secret path")
 
     monkeypatch.setattr("extraction._ocr", fail)
@@ -52,7 +56,11 @@ def test_real_ocr_when_available():
         pytest.skip("Portuguese language data unavailable")
     pages = extract(sample_pdf(), "application/pdf")
     assert pages[3]["method"] == "ocr"
-    assert "A1" in pages[3]["text"] and "20h" in pages[3]["text"]
+    assert (
+        "A1" in pages[3]["text"]
+        and "20h" in pages[3]["text"]
+        and "Odontopediatria" in pages[3]["text"]
+    )
 
 
 def test_image_formats_and_empty_pdf(monkeypatch):
@@ -117,3 +125,12 @@ def test_image_only_pdf_runs_ocr(monkeypatch):
         pdf = doc.tobytes()
     monkeypatch.setattr("extraction._ocr", lambda page, deadline: "Imagem lida")
     assert extract(pdf, "application/pdf")[0]["text"] == "Imagem lida"
+
+
+def test_low_confidence_ocr_requires_review(monkeypatch):
+    response = subprocess.CompletedProcess(
+        [], 0, stdout=b"header\n5\t1\t1\t1\t1\t1\t5\t5\t5\t5\t42.4\tA1"
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: response)
+    with pytest.raises(ValueError, match="Unable to extract document"):
+        extract(sample_pdf(), "application/pdf")

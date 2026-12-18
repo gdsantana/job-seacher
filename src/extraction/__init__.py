@@ -15,31 +15,47 @@ OCR_TOTAL_TIMEOUT = 120
 MIN_IMAGE_AREA = 15_000
 
 
-def _ocr(page, deadline):
+def _ocr(page, deadline, clip=None):
     # Bound the rendered image before allocating it.
-    rect = page.rect
+    rect = page.rect if clip is None else page.rect & clip
     if (
         rect.width <= 0
         or rect.height <= 0
         or rect.width * rect.height * 4 > MAX_PAGE_PIXELS
     ):
         raise ValueError("PDF page exceeds extraction limits")
-    image = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), alpha=False).tobytes("png")
+    image = page.get_pixmap(
+        matrix=pymupdf.Matrix(2, 2), clip=rect, alpha=False
+    ).tobytes("png")
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ValueError("OCR time limit exceeded")
     result = subprocess.run(
-        ["tesseract", "stdin", "stdout", "-l", "por"],
+        ["tesseract", "stdin", "stdout", "-l", "por", "tsv"],
         input=image,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         timeout=min(OCR_TIMEOUT, remaining),
         check=True,
     )
-    text = result.stdout.decode("utf-8").strip()
-    if not text:
-        raise ValueError("OCR produced no text")
-    return text
+    lines = {}
+    confidence = []
+    for line in result.stdout.decode().splitlines()[1:]:
+        fields = line.split("\t", 11)
+        if len(fields) != 12 or fields[0] != "5":
+            continue
+        word = fields[11].strip()
+        if not word:
+            continue
+        if any(c.isalnum() for c in word):
+            score = float(fields[10])
+            if (any(c.isdigit() for c in word) or len(word) <= 2) and score < 60:
+                raise ValueError("Low OCR confidence in number")
+            confidence.append(score)
+        lines.setdefault(tuple(fields[1:5]), []).append(word)
+    if not confidence or sum(confidence) / len(confidence) < 75:
+        raise ValueError("OCR confidence too low")
+    return "\n".join(" ".join(words) for words in lines.values())
 
 
 def extract(content: bytes, content_type: str) -> list[dict]:
@@ -78,16 +94,20 @@ def extract(content: bytes, content_type: str) -> list[dict]:
             for number, page in enumerate(doc, 1):
                 text = page.get_text().strip()
                 method = "text"
-                images = page.get_image_info()
-                if images and (
-                    not text
-                    or any(
-                        pymupdf.Rect(image["bbox"]).get_area() >= MIN_IMAGE_AREA
-                        for image in images
+                images = [
+                    pymupdf.Rect(image["bbox"]) * page.rotation_matrix
+                    for image in page.get_image_info()
+                ]
+                if images and not text:
+                    text = _ocr(page, deadline)
+                    method = "ocr"
+                elif regions := [
+                    rect for rect in images if rect.get_area() >= MIN_IMAGE_AREA
+                ]:
+                    # Keep the digital text layer intact, including short codes in headers.
+                    text += "\n" + "\n".join(
+                        _ocr(page, deadline, rect) for rect in regions
                     )
-                ):
-                    ocr = _ocr(page, deadline)
-                    text = "\n".join(filter(None, (text, ocr)))
                     method = "ocr"
                 pages.append({"page": number, "text": text, "method": method})
             if not any(page["text"] for page in pages):

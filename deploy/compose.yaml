@@ -1,0 +1,17 @@
+services:
+  collector:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    cpus: 2
+    mem_limit: 2g
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ../config:/app/config:ro
+      - collector_data:/app/data
+
+volumes:
+  collector_data:

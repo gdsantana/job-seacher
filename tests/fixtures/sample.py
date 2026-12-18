@@ -14,12 +14,12 @@ def sample_pdf() -> bytes:
                     fontsize=12,
                 )
             elif number == 4:
-                page.insert_text((50, 60), "Tabela de cargos", fontsize=12)
+                page.insert_text((50, 60), "Tabela de cargos - A1", fontsize=12)
                 with pymupdf.open() as image_doc:
                     image_page = image_doc.new_page(width=500, height=120)
                     image_page.insert_text(
                         (10, 35),
-                        "A1 - Cirurgião-dentista - Odontopediatria",
+                        "Cirurgião-dentista | Odontopediatria",
                         fontsize=16,
                     )
                     image_page.insert_text(

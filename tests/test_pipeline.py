@@ -69,7 +69,7 @@ def scenario(tmp_path, monkeypatch):
             "unchanged": False,
         }
 
-    def ocr(page, deadline):
+    def ocr(page, deadline, clip):
         state["ocr"] += 1
         return (
             "A1, Cirurgião-dentista, Odontopediatria, Porto Alegre/RS, presencial, 20h"

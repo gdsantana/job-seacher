@@ -1,0 +1,27 @@
+[project]
+name = "job-searcher"
+version = "0.1.0"
+description = "Coleta de oportunidades públicas para o JobOps"
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.13,<5",
+    "pymupdf>=1.25,<2",
+    "pyyaml>=6,<7",
+    "urllib3>=2.5,<3",
+]
+
+[project.scripts]
+job-searcher = "cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.12"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

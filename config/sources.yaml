@@ -1,0 +1,73 @@
+sources:
+  - id: vila_nova
+    name: Hospital Vila Nova
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 180
+    ocr: auto
+  - id: upa_operadora_2
+    name: UPA operadora 2
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 180
+    ocr: auto
+  - id: upa_operadora_3
+    name: UPA operadora 3
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 180
+    ocr: auto
+  - id: senac_rs
+    name: SENAC RS
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 360
+    ocr: auto
+  - id: senai_rs
+    name: SENAI RS
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 360
+    ocr: auto
+  - id: sesc_rs
+    name: SESC RS
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 360
+    ocr: auto
+  - id: sesi_rs
+    name: SESI RS
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 360
+    ocr: auto
+  - id: fecomercio_rs
+    name: Fecomércio RS
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 360
+    ocr: auto
+  - id: fiergs
+    name: FIERGS
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: []
+    interval_minutes: 360
+    ocr: auto

@@ -1,0 +1,58 @@
+name: job-searcher-firecrawl-poc
+services:
+  api:
+    image: ghcr.io/firecrawl/firecrawl@sha256:ce7a298ec079956a71efc425cc9936428558a4b04c3f6c5a65776d7ca7b80f20
+    command: node dist/src/harness.js --start-docker
+    ports: ["127.0.0.1:13002:3002"]
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3002
+      ENV: local
+      USE_DB_AUTHENTICATION: "false"
+      REDIS_URL: redis://redis:6379
+      REDIS_RATE_LIMIT_URL: redis://redis:6379
+      PLAYWRIGHT_MICROSERVICE_URL: http://playwright:3000/scrape
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POC_DB_PASSWORD:?defina uma senha temporária}
+      POSTGRES_DB: postgres
+      POSTGRES_PORT: 5432
+      NUQ_RABBITMQ_URL: amqp://rabbitmq:5672
+      NUM_WORKERS_PER_QUEUE: 1
+      MAX_CONCURRENT_JOBS: 1
+      CRAWL_CONCURRENT_REQUESTS: 1
+      BROWSER_POOL_SIZE: 1
+      HARNESS_STARTUP_TIMEOUT_MS: 120000
+    depends_on:
+      redis: {condition: service_started}
+      rabbitmq: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      playwright: {condition: service_started}
+  redis:
+    image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: redis-server --bind 0.0.0.0
+  rabbitmq:
+    image: rabbitmq@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  postgres:
+    image: ghcr.io/firecrawl/nuq-postgres@sha256:c2e33ff3b8d462800132cb4d9d00ea0069fb046784a85b471293931386b35fc5
+    environment:
+      POSTGRES_PASSWORD: ${POC_DB_PASSWORD:?defina uma senha temporária}
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres"]
+      interval: 5s
+      retries: 12
+  playwright:
+    image: ghcr.io/firecrawl/playwright-service@sha256:937fd57c1f093a2117d40ce0493bee4c9743ecc37f79564653b67425750903d6
+    environment:
+      PORT: 3000
+      MAX_CONCURRENT_PAGES: 1
+      BLOCK_MEDIA: "true"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]

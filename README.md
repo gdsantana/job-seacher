@@ -6,6 +6,8 @@ Encontrar oportunidades em editais e páginas de recrutamento, reunir as vagas n
 
 ## Executar localmente
 
+Para testar somente a coleta de vagas de dentista na região de Porto Alegre, siga a [prova de conceito com Firecrawl](docs/firecrawl.md). O resultado fica em `data/firecrawl-poa.json`. A execução é independente do JobOps, do Hermes e do Discord.
+
 Na raiz do repositório, com Python 3.12 ou superior e uv, execute os comandos abaixo. O OCR local requer o executável Tesseract com o idioma português. A imagem Docker já inclui os dois.
 
 ```sh

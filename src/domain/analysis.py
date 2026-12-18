@@ -86,8 +86,10 @@ def _record(db, doc, version_id, item, results, analysis_id, now):
         "source_id": doc["source_id"],
         "source_url": doc["canonical_url"],
         "version_id": version_id,
+        "incomplete_profile": best.get("incomplete_profile", False),
         "manual_eligible": best["decision"] == "review" and best["score"] > 0,
         "profiles": [p["id"] for p, r in results if r["decision"] != "archive"],
+        "profile_versions": {p["id"]: profile_version(p) for p, _ in results},
     }
     if previous:
         old = json.loads(previous["data"])
@@ -102,6 +104,19 @@ def _record(db, doc, version_id, item, results, analysis_id, now):
                 decision="review",
                 reason="Alteração de prazo ou publicação",
                 manual_eligible=False,
+                incomplete_profile=False,
+            )
+        if (
+            old.get("version_id") == version_id
+            and old.get("profile_versions") != job["profile_versions"]
+            and (old.get("manual_eligible") or old.get("incomplete_profile"))
+        ):
+            # A refreshed profile may resolve a prior review without a document edit.
+            db.execute(
+                """UPDATE reviews SET action='reprocessed',author='job-searcher',acted_at=?,
+                resolution='Perfil atualizado' WHERE job_id=? AND action IS NULL
+                AND reason=?""",
+                (now, previous["id"], old["reason"]),
             )
         if db.execute(
             "SELECT 1 FROM reviews WHERE job_id=? AND action='archive'",
@@ -111,6 +126,7 @@ def _record(db, doc, version_id, item, results, analysis_id, now):
                 decision="archive",
                 reason="Arquivada pelo operador",
                 manual_eligible=False,
+                incomplete_profile=False,
             )
     job_id = db.execute(
         """INSERT INTO jobs(identity_key,data) VALUES(?,?)

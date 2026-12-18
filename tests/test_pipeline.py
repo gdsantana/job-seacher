@@ -242,3 +242,73 @@ def test_two_sources_share_one_delivery(scenario, monkeypatch):
     drain(db, sources, [profile], lambda: NOW)
     assert count(db, "jobs") == 1 and state["import"] == 1 and state["notify"] == 1
     db.close()
+
+
+def test_pending_import_must_obey_current_profiles(scenario, monkeypatch):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    monkeypatch.delenv("JOBOPS_URL")
+    run_once(db, [source], [profile], lambda: NOW)
+    assert count(db, "deliveries") == 1
+    monkeypatch.setenv("JOBOPS_URL", "fake")
+    inactive = dict(profile, enabled=False)
+    drain(db, [source], [inactive], lambda: NOW)
+    assert state["import"] == state["notify"] == 0
+    reprocess(db, profile, {source["id"]}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    assert state["import"] == state["notify"] == 1
+    db.close()
+
+
+def test_completing_profile_can_release_previous_review(scenario):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    run_once(db, [source], [dict(profile, accepted_modalities=[])], lambda: NOW)
+    assert count(db, "reviews") == 1 and state["import"] == 0
+    reprocess(db, profile, {source["id"]}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    assert state["import"] == state["notify"] == state["classify"] == 1
+    assert db.execute("SELECT action FROM reviews").fetchone()[0] == "reprocessed"
+    db.close()
+
+
+def test_expiry_before_discord_does_not_send(scenario, monkeypatch):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL")
+    run_once(db, [source], [profile], lambda: NOW)
+    assert state["import"] == 1 and state["notify"] == 0
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "fake")
+    drain(db, [source], [profile], lambda: NOW + 60 * 86400)
+    assert state["notify"] == 0
+    db.close()
+
+
+def test_disabled_and_failing_sources_do_not_block_healthy(scenario, monkeypatch):
+    from cli.worker import run_once
+    from discovery import LayoutError, collector
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    checked = []
+    discover = collector.discover
+
+    def check(db, s, now):
+        checked.append(s["id"])
+        if s["id"] == "broken":
+            raise LayoutError("secret")
+        return discover(db, s, now)
+
+    monkeypatch.setattr(collector, "discover", check)
+    sources = [dict(source, id="broken"), dict(source, id="off", enabled=False), source]
+    assert run_once(db, sources, [profile], lambda: NOW) == 1
+    assert checked == ["broken", "example"] and state["import"] == 1
+    error = db.execute("SELECT last_error FROM sources WHERE id='broken'").fetchone()[0]
+    assert error == "LayoutError"
+    db.close()

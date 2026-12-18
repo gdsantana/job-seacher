@@ -17,7 +17,7 @@ def configured(tmp_path, monkeypatch):
     calls = []
     worker = types.ModuleType("cli.worker")
     worker.run_once = lambda db, src, prof, clock: calls.append(("run", src)) or 0
-    worker.drain = lambda *args: calls.append(("drain",))
+    worker.drain = lambda *args, stages: calls.append(("drain", stages))
     worker.serve = lambda *args: calls.append(("serve",))
     monkeypatch.setitem(sys.modules, "cli.worker", worker)
     return ["--db", str(tmp_path / "db")], calls
@@ -60,7 +60,7 @@ def test_reprocess_and_serve(configured, monkeypatch):
         lambda db, profile, ids, now: calls.append(("reprocess", ids)),
     )
     assert cli.main(args + ["profiles", "reprocess", "p"]) == 0
-    assert calls == [("reprocess", {"s"}), ("drain",)]
+    assert calls == [("reprocess", {"s"}), ("drain", ["analyze", "deliver"])]
     assert cli.main(args + ["serve"]) == 0
     assert calls[-1] == ("serve",)
 
@@ -92,3 +92,15 @@ def test_run_with_real_worker(tmp_path, monkeypatch):
     )
     assert cli.main(["--db", str(tmp_path / "db"), "sources", "run", "s"]) == 0
     assert observed == ["s"]
+
+
+def test_status_hides_payload(configured, capsys):
+    import storage
+
+    args, _ = configured
+    db = storage.connect(args[1])
+    storage.enqueue(db, "analyze", "1", {"text": "sensitive"}, 1)
+    db.close()
+    assert cli.main(args + ["status"]) == 0
+    output = capsys.readouterr().out
+    assert "tasks analyze pending 1" in output and "sensitive" not in output

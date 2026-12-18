@@ -4,6 +4,7 @@ import json
 import os
 
 import integrations
+from domain.config import active_profiles, profile_version
 from domain.decision import is_open
 from storage import complete, enqueue, fail, mark_sending, reconcile, transaction
 
@@ -62,7 +63,7 @@ def schedule(db, job_id, now):
             _create(db, job_id, job, "discord", now)
 
 
-def dispatch(db, task, clock):
+def dispatch(db, task, clock, profiles=None):
     """Dispatch a reserved task; missing configuration raises before any write."""
     payload = json.loads(task["payload"])
     delivery = db.execute(
@@ -88,6 +89,27 @@ def dispatch(db, task, clock):
                 AND current.version_id=d.current_version_id) LIMIT 1""",
             (delivery["job_id"],),
         ).fetchone()
+        if profiles is not None:
+            versions = {
+                p["id"]: profile_version(p)
+                for p in active_profiles(profiles, job["source_id"])
+            }
+            if versions != job.get("profile_versions"):
+                complete(db, task, now)
+                db.execute(
+                    "UPDATE deliveries SET reason='Perfil alterado, reprocessar' WHERE id=?",
+                    (delivery["id"],),
+                )
+                if versions and job.get("version_id"):
+                    version_id = job["version_id"]
+                    enqueue(
+                        db,
+                        "analyze",
+                        str(version_id),
+                        {"source_id": job["source_id"], "version_id": version_id},
+                        now,
+                    )
+                return
         if stale:
             complete(db, task, now)
             db.execute(

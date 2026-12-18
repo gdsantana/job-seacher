@@ -50,6 +50,7 @@ def parser():
     choice.add_argument("--reference")
     choice.add_argument("--absent", action="store_true")
     commands.add_parser("serve")
+    commands.add_parser("status")
     return app
 
 
@@ -93,7 +94,25 @@ def main(argv=None):
             serve(args.db, sources, profiles)
             return 0
         with closing(connect(args.db)) as db:
-            if args.command == "sources" and args.action == "list":
+            if args.command == "status":
+                from storage import recover_expired
+
+                recover_expired(db, time.time())
+                for stage, state, total in db.execute(
+                    "SELECT stage,state,count(*) FROM tasks GROUP BY stage,state ORDER BY stage,state"
+                ):
+                    print("tasks", stage, state, total)
+                for channel, state, total in db.execute(
+                    "SELECT channel,state,count(*) FROM deliveries GROUP BY channel,state ORDER BY channel,state"
+                ):
+                    print("deliveries", channel, state, total)
+                print(
+                    "reviews",
+                    db.execute(
+                        "SELECT count(*) FROM reviews WHERE action IS NULL"
+                    ).fetchone()[0],
+                )
+            elif args.command == "sources" and args.action == "list":
                 for source in sources:
                     row = db.execute(
                         "SELECT datetime(last_success,'unixepoch'),last_error FROM sources WHERE id=?",
@@ -122,7 +141,7 @@ def main(argv=None):
                     {s["id"] for s in sources if s.get("enabled")},
                     time.time(),
                 )
-                drain(db, sources, profiles, time.time)
+                drain(db, sources, profiles, time.time, stages=["analyze", "deliver"])
             elif args.command == "review":
                 from cli.review import list_pending, resolve
 

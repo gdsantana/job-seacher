@@ -77,7 +77,7 @@ def drain(db, sources, profiles, clock, *, stages=None):
                 case "analyze":
                     analyze(db, task, profiles, clock)
                 case "deliver":
-                    dispatch(db, task, clock)
+                    dispatch(db, task, clock, profiles)
         except (*NETWORK_ERRORS, ValueError) as exc:
             # A lost reservation or interrupted POST can only be recovered by the queue.
             with storage.transaction(db):

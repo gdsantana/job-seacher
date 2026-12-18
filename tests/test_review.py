@@ -69,3 +69,57 @@ def test_migration_from_v1(tmp_path):
     db = connect(path)
     assert db.execute("PRAGMA user_version").fetchone()[0] == 2
     assert "resolution" in [r["name"] for r in db.execute("PRAGMA table_info(reviews)")]
+
+
+def test_pending_evidence_sources_and_delivery(db):
+    db.execute("INSERT INTO sources(id) VALUES('s')")
+    db.execute(
+        "INSERT INTO documents(source_id,canonical_url) VALUES('s','https://example.org/doc?token=secret')"
+    )
+    db.execute("INSERT INTO versions(document_id,sha256) VALUES(1,'hash')")
+    db.execute(
+        "INSERT INTO evidence(job_id,version_id,page,excerpt,method) VALUES(1,1,4,'Contato teste@example.org','ocr')"
+    )
+    db.execute(
+        "INSERT INTO evidence(version_id,page,excerpt,error) VALUES(1,9,'Prazo 15/01/2027','leitura incompleta')"
+    )
+    db.execute("INSERT INTO reviews(evidence_id,reason) VALUES(2,'Falha na leitura')")
+    db.execute(
+        "INSERT INTO deliveries(job_id,channel,event,state,reason) VALUES(1,'jobops','opening','uncertain','sem resposta')"
+    )
+    db.execute(
+        "INSERT INTO tasks(stage,key,payload,state,next_run,created_at,updated_at,last_error) VALUES('deliver','1','{}','review',0,0,0,'ValueError')"
+    )
+    db.execute(
+        "INSERT INTO tasks(stage,key,payload,state,next_run,created_at,updated_at,last_error) VALUES('fetch','2','{\"source_id\":\"s\"}','review',0,0,0,'TimeoutError')"
+    )
+    items = list_pending(db)
+    first = items[0]
+    assert first["evidence"][0]["page"] == 4
+    assert "teste@example.org" not in first["evidence"][0]["excerpt"]
+    assert first["deliveries"] == [{"id": 1, "channel": "jobops", "state": "uncertain"}]
+    assert items[1]["origin"] == "https://example.org/doc"
+    assert items[1]["evidence"][0]["page"] == 9
+    (task,) = [i for i in items if i["type"] == "task"]
+    assert task["source_id"] == "s" and task["diagnostic"] == "TimeoutError"
+    (delivery,) = [i for i in items if i["type"] == "delivery"]
+    assert delivery["channel"] == "jobops" and delivery["state"] == "uncertain"
+
+
+def test_approval_uses_configured_eligibility_not_fixed_threshold(db):
+    job = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    job["score"] = 20
+    db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
+    resolve(db, 1, "approve", "Operador", "Verificado", 1)
+    assert (
+        json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])["decision"]
+        == "import"
+    )
+
+
+def test_zero_score_cannot_be_approved(db):
+    job = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    job["score"] = 0
+    db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
+    with pytest.raises(ValueError):
+        resolve(db, 1, "approve", "Operador", "Verificado", 1)

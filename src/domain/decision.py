@@ -276,14 +276,10 @@ def decide(job, profile, pages, now):
         return result("review", 0, "retificação ou identidade insuficiente")
     if deadline is not None and not is_open(job, now):
         return result("archive", 0, "inscrições encerradas")
-    if (
-        deadline is None
-        or not job.get("city")
-        or not profile.get("preferred_cities")
-        or not profile.get("accepted_modalities")
-        or not job.get("modality")
-    ):
-        return result("review", 0, "prazo, localização ou perfil incompleto")
+    if deadline is None:
+        return result("review", 0, "prazo ausente")
+    if not profile["preferred_cities"] or not profile["accepted_modalities"]:
+        return {**result("review", 0, "perfil incompleto"), "incomplete_profile": True}
     start = re.search(r"inscricoes\s+(?:de|a partir de)\s+(\d{2}/\d{2}/\d{4})", cited)
     if start and _deadline(start[1]) > datetime.fromtimestamp(now, TZ).date():
         return result("review", 0, "inscrições futuras")

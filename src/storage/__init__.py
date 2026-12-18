@@ -88,6 +88,13 @@ def recover_expired(db, now):
     """Recover expired local leases; external sends require reconciliation."""
     with transaction(db):
         db.execute(
+            """UPDATE deliveries SET state='uncertain',reason='Reserva expirou durante envio'
+                      WHERE state='sending' AND id IN (
+                        SELECT json_extract(payload,'$.delivery_id') FROM tasks
+                        WHERE stage='deliver' AND state='sending' AND lease_until<=?)""",
+            (now,),
+        )
+        db.execute(
             "UPDATE tasks SET state=CASE state WHEN 'sending' THEN 'uncertain' ELSE 'pending' END, owner=NULL, lease_until=NULL, updated_at=? WHERE state IN ('running','sending') AND lease_until<=?",
             (now, now),
         )

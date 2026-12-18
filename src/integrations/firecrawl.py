@@ -30,17 +30,19 @@ def _post(endpoint: str, payload: dict) -> dict:
     return result["data"]
 
 
-def scrape(url: str) -> dict:
-    data = _post(
-        "scrape", {"url": url, "formats": ["markdown"], "onlyMainContent": True}
-    )
+def scrape(url: str, *, render_html: bool = False) -> dict:
+    fmt = "html" if render_html else "markdown"
+    payload = {"url": url, "formats": [fmt], "onlyMainContent": not render_html}
+    if render_html:
+        payload["waitFor"] = 5000
+    data = _post("scrape", payload)
     meta = data.get("metadata")
     if not isinstance(meta, dict) or type(meta.get("statusCode")) is not int:
         raise ValueError("Resposta sem status da página")
     if meta["statusCode"] != 200:
         raise RuntimeError(f"Página HTTP {meta['statusCode']}")
-    if not isinstance(data.get("markdown"), str) or not data["markdown"].strip():
-        raise ValueError("Página sem Markdown")
+    if not isinstance(data.get(fmt), str) or not data[fmt].strip():
+        raise ValueError(f"Página sem {fmt}")
     return data
 
 

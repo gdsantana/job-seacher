@@ -71,3 +71,12 @@ sources:
     allowed_domains: []
     interval_minutes: 360
     ocr: auto
+  - id: prefeitura_poa
+    name: Prefeitura de Porto Alegre — concursos em andamento
+    enabled: false
+    listing_url: https://prefeitura.poa.br/smap/concursos-em-andamento
+    adapter: html
+    allowed_domains: [prefeitura.poa.br, www.prefeitura.poa.br]
+    link_selector: 'a[href*="/sites/"][href*="abertura" i][href$=".pdf" i]'
+    interval_minutes: 120
+    ocr: auto

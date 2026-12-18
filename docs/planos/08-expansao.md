@@ -1,0 +1,22 @@
+# 08 · Expandir uma instituição por vez
+
+[Ordem de execução](../../README.md) · [Backlog de fontes](../fontes-e-perfis.md)
+
+**Entrada** — piloto com três instituições e relatório do plano 07. Esta etapa fica fora do aceite do MVP.
+
+## Sequência sugerida
+
+- [ ] **8.1** Inspecionar Senac-RS, Senai-RS e Sesc-RS. Identificar plataformas em comum e escolher primeiro uma fonte com acesso público e amostra verificável.
+- [ ] **8.2** Avaliar SESI-RS, Fecomércio-RS e FIERGS com o mesmo procedimento. Preservar um ID por instituição mesmo em portais compartilhados.
+- [ ] **8.3** Aplicar o procedimento a prefeituras, hospitais, clínicas e notícias. Para agregadores, testar o vínculo notícia → edital original e a deduplicação por identidade da oportunidade.
+
+## Critério por fonte
+
+1. Registrar instituição, URL oficial, data, domínios permitidos, formato e condições de acesso. Deixar desativada se faltar confirmação.
+2. Tentar a configuração existente. Se for insuficiente, demonstrar a lacuna com uma amostra antes de implementar RSS, API pública ou adaptador específico.
+3. Testar paginação, lista vazia, layout quebrado, anexos, nova versão na mesma URL e isolamento de falhas. Executar uma consulta de amostra sem publicar.
+4. Comparar os resultados com a página original. Habilitar uma fonte por vez e acompanhar o impacto em fila, memória, erros e relevância frente ao piloto.
+
+**Saída** — registrar para cada fonte a decisão de ativar, manter pendente ou descartar, com justificativa e evidência. Não ampliar concorrência sem medições. Qualquer proposta de navegador automatizado ou leitura das vagas nativas do JobOps exige avaliação própria de escopo e recursos.
+
+[Voltar ao índice](../../README.md)

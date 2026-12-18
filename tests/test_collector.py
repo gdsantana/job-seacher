@@ -2,8 +2,7 @@ import json
 
 import pytest
 
-from discovery import DiscoveryError
-from discovery import collector
+from discovery import DiscoveryError, collector
 from storage import claim, connect
 
 
@@ -81,3 +80,81 @@ def test_fetch_stale_lease_rolls_back_and_invalid_304(setup):
     with pytest.raises(DiscoveryError):
         collector.fetch(db, task, source, lambda: 4)
     assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
+
+
+def test_reappearing_version_is_reanalyzed_without_extract(setup):
+    from storage import enqueue
+
+    db, source = setup
+    collector.discover(db, source, 1)
+    first_task = claim(db, "worker", 2, stages=["fetch"])
+    collector.fetch(db, first_task, source, lambda: 2)
+    first = db.execute("SELECT * FROM versions").fetchone()
+    db.execute(
+        "UPDATE versions SET extracted_at=3, content=NULL WHERE id=?", (first["id"],)
+    )
+    db.execute("UPDATE tasks SET state='completed' WHERE stage='extract'")
+    document_id = first["document_id"]
+    db.execute(
+        "UPDATE tasks SET state='completed' WHERE stage='fetch' AND state='pending'"
+    )
+    for now, content in ((4, b"new PDF"), (5, b"pdf")):
+        Adapter.response = {**Adapter.response, "content": content}
+        enqueue(
+            db,
+            "fetch",
+            str(document_id),
+            {"source_id": "s", "document_id": document_id},
+            now,
+        )
+        task = claim(db, "worker", now, stages=["fetch"])
+        collector.fetch(db, task, source, lambda now=now: now)
+        if now == 4:
+            db.execute("UPDATE tasks SET state='completed' WHERE stage='extract'")
+    assert (
+        db.execute(
+            "SELECT current_version_id FROM documents WHERE id=?", (document_id,)
+        ).fetchone()[0]
+        == first["id"]
+    )
+    assert (
+        db.execute(
+            "SELECT count(*) FROM tasks WHERE stage='analyze' AND key=? AND state='pending'",
+            (str(first["id"]),),
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        db.execute(
+            "SELECT count(*) FROM tasks WHERE stage='extract' AND key=? AND state='pending'",
+            (str(first["id"]),),
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_new_listing_keeps_old_attachments_but_not_old_pages(setup):
+    db, source = setup
+    collector.discover(db, source, 1)
+    db.execute("UPDATE tasks SET state='completed'")
+    Adapter.result = {
+        "unchanged": False,
+        "checkpoint": {"etag": "next"},
+        "references": [],
+    }
+    assert collector.discover(db, source, 2) == 1
+    pending = db.execute(
+        "SELECT d.canonical_url FROM tasks t JOIN documents d ON d.id=CAST(t.key AS INTEGER) WHERE t.state='pending'"
+    ).fetchall()
+    assert [row[0] for row in pending] == ["https://example.org/b"]
+    db.execute("UPDATE tasks SET state='completed'")
+    Adapter.result = {
+        "unchanged": True,
+        "checkpoint": {"etag": "next"},
+        "references": [],
+    }
+    assert collector.discover(db, source, 3) == 1
+    pending = db.execute(
+        "SELECT d.canonical_url FROM tasks t JOIN documents d ON d.id=CAST(t.key AS INTEGER) WHERE t.state='pending'"
+    ).fetchall()
+    assert [row[0] for row in pending] == ["https://example.org/b"]

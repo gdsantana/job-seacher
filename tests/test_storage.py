@@ -32,7 +32,7 @@ def test_restart_atomicity_and_uniqueness(tmp_path):
         assert enqueue(db, "fetch", "url", {}, 0) == enqueue(db, "fetch", "url", {}, 0)
     db.close()
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 2
     assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 1
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO documents(source_id, canonical_url) VALUES ('s','url')")

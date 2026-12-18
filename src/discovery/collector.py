@@ -19,12 +19,18 @@ def discover(db, source: dict, now: float) -> int:
             "INSERT INTO sources(id) VALUES (?) ON CONFLICT(id) DO NOTHING",
             (source_id,),
         )
+        # A 304 keeps the last listing membership; attachments remain independently tracked.
         if result["unchanged"]:
-            rows = db.execute(
-                "SELECT id FROM documents WHERE source_id=?", (source_id,)
-            ).fetchall()
+            current_ids = (checkpoint or {}).get("_document_ids")
+            if current_ids is None:
+                current_ids = [
+                    row["id"]
+                    for row in db.execute(
+                        "SELECT id FROM documents WHERE source_id=?", (source_id,)
+                    )
+                ]
         else:
-            ids = set()
+            current_ids = []
             for reference in result["references"]:
                 url = reference["url"]
                 attachments = reference.get("attachments", [])
@@ -37,7 +43,7 @@ def discover(db, source: dict, now: float) -> int:
                         json.dumps(attachments),
                     ),
                 )
-                ids.add(
+                current_ids.append(
                     db.execute(
                         "SELECT id FROM documents WHERE source_id=? AND canonical_url=?",
                         (source_id, url),
@@ -48,13 +54,20 @@ def discover(db, source: dict, now: float) -> int:
                         "INSERT INTO documents(source_id,canonical_url,origin_url) VALUES(?,?,?) ON CONFLICT(source_id,canonical_url) DO NOTHING",
                         (source_id, attachment, url),
                     )
-                    ids.add(
-                        db.execute(
-                            "SELECT id FROM documents WHERE source_id=? AND canonical_url=?",
-                            (source_id, attachment),
-                        ).fetchone()["id"]
-                    )
-            rows = [{"id": document_id} for document_id in ids]
+
+        ids = set(current_ids)
+        ids.update(
+            row["id"]
+            for row in db.execute(
+                """SELECT child.id FROM documents child JOIN documents parent
+               ON child.source_id=parent.source_id AND child.origin_url=parent.canonical_url
+               WHERE child.source_id=?""",
+                (source_id,),
+            )
+        )
+        rows = [{"id": document_id} for document_id in ids]
+        next_checkpoint = dict(result["checkpoint"] or {})
+        next_checkpoint["_document_ids"] = current_ids
         for row in rows:
             enqueue(
                 db,
@@ -65,7 +78,7 @@ def discover(db, source: dict, now: float) -> int:
             )
         db.execute(
             "UPDATE sources SET checkpoint=?,last_success=?,last_attempt=?,last_error=NULL WHERE id=?",
-            (json.dumps(result["checkpoint"]), now, now, source_id),
+            (json.dumps(next_checkpoint), now, now, source_id),
         )
         return len(rows)
 
@@ -133,6 +146,14 @@ def fetch(db, task, source: dict, clock) -> None:
             enqueue(
                 db,
                 "extract",
+                str(version["id"]),
+                {"source_id": source["id"], "version_id": version["id"]},
+                now,
+            )
+        elif version["id"] != document["current_version_id"]:
+            enqueue(
+                db,
+                "analyze",
                 str(version["id"]),
                 {"source_id": source["id"], "version_id": version["id"]},
                 now,

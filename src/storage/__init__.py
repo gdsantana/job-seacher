@@ -38,13 +38,16 @@ def connect(path):
     db.execute("PRAGMA foreign_keys=ON")
     with transaction(db):
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 1:
+        if version > 2:
             raise ValueError("Unsupported database version")
         if version == 0:
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
             db.execute("PRAGMA user_version=1")
+        if version < 2:
+            db.execute("ALTER TABLE reviews ADD COLUMN resolution TEXT")
+            db.execute("PRAGMA user_version=2")
     return db
 
 
@@ -90,15 +93,25 @@ def recover_expired(db, now):
         )
 
 
-def claim(db, owner, now, ttl=300):
+def claim(db, owner, now, ttl=300, *, source_ids=None, stages=None, channels=None):
     """Reserve the earliest eligible task, returning its immutable snapshot."""
     if not owner or ttl <= 0:
         raise ValueError("owner and positive ttl required")
     with transaction(db):
         recover_expired(db, now)
+        filters = [
+            json.dumps(values) if values is not None else None
+            for values in (source_ids, stages, channels)
+        ]
         row = db.execute(
-            "SELECT id FROM tasks WHERE state='pending' AND next_run<=? ORDER BY next_run,id LIMIT 1",
-            (now,),
+            """SELECT id FROM tasks WHERE state='pending' AND next_run<=?
+               AND (? IS NULL OR json_extract(payload, '$.source_id') IN (SELECT value FROM json_each(?)))
+               AND (? IS NULL OR stage IN (SELECT value FROM json_each(?)))
+               AND (? IS NULL OR stage!='deliver' OR EXISTS (
+                    SELECT 1 FROM deliveries WHERE id=json_extract(tasks.payload,'$.delivery_id')
+                    AND channel IN (SELECT value FROM json_each(?))))
+               ORDER BY next_run,id LIMIT 1""",
+            (now, *(value for item in filters for value in (item, item))),
         ).fetchone()
         if row is None:
             return None

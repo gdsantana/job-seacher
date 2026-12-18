@@ -8,7 +8,7 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_shipped_configuration_is_pending_and_selects_profile():
-    sources, profiles = load_config(ROOT / "config", {"html": object()})
+    sources, profiles = load_config(ROOT / "config", {"firecrawl": object()})
     assert sources and all(not source["enabled"] for source in sources)
     assert [p["id"] for p in active_profiles(profiles, "vila_nova")] == ["odontologia"]
     assert profile_version(profiles[0]) == profile_version(
@@ -22,7 +22,7 @@ def test_rejects_active_source_with_unallowed_host(tmp_path):
     name: Teste
     enabled: true
     listing_url: https://example.net/jobs
-    adapter: html
+    adapter: firecrawl
     allowed_domains: [example.org]
     interval_minutes: 20
     ocr: auto
@@ -30,7 +30,7 @@ def test_rejects_active_source_with_unallowed_host(tmp_path):
 """)
     (tmp_path / "profiles.yaml").write_text((ROOT / "config/profiles.yaml").read_text())
     with pytest.raises(ValueError, match="host não está"):
-        load_config(tmp_path, {"html": object()})
+        load_config(tmp_path, {"firecrawl": object()})
 
 
 def test_rejects_boolean_weight(tmp_path):
@@ -41,12 +41,19 @@ def test_rejects_boolean_weight(tmp_path):
         .replace("priority_role: 50", "priority_role: true")
     )
     with pytest.raises(ValueError, match="pesos"):
-        load_config(tmp_path, {"html": object()})
+        load_config(tmp_path, {"firecrawl": object()})
 
 
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("id", "upa_operadora_2"), ("enabled", True), ("interval_minutes", -1)],
+    [
+        ("id", "upa_operadora_2"),
+        ("enabled", True),
+        ("interval_minutes", -1),
+        ("wait_for_ms", -1),
+        ("wait_for_ms", True),
+        ("wait_for_ms", 30001),
+    ],
 )
 def test_invalid_source(tmp_path, key, value):
     import yaml
@@ -56,7 +63,7 @@ def test_invalid_source(tmp_path, key, value):
     (tmp_path / "sources.yaml").write_text(yaml.safe_dump(sources))
     (tmp_path / "profiles.yaml").write_text((ROOT / "config/profiles.yaml").read_text())
     with pytest.raises(ValueError):
-        load_config(tmp_path, {"html": object()})
+        load_config(tmp_path, {"firecrawl": object()})
 
 
 @pytest.mark.parametrize(
@@ -72,7 +79,7 @@ def test_invalid_profile(tmp_path, before, after):
         (ROOT / "config/profiles.yaml").read_text().replace(before, after)
     )
     with pytest.raises(ValueError):
-        load_config(tmp_path, {"html": object()})
+        load_config(tmp_path, {"firecrawl": object()})
 
 
 def test_unregistered_adapter_fails_before_collection():

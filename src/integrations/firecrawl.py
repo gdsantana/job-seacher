@@ -1,24 +1,49 @@
-"""Read-only Firecrawl v2 client for the local proof of concept."""
+"""Only external collection engine used by the scheduler, CLI and local samples."""
 
 import json
+import os
+from urllib.parse import urlsplit
 
 import urllib3
 
-BASE_URL = "http://127.0.0.1:13002/v2"
+MAX_RESPONSE = 16 * 1024 * 1024  # Includes base64 overhead for a 10 MB document.
 _http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=5, read=65), retries=False)
 
 
 def _post(endpoint: str, payload: dict) -> dict:
+    base = os.getenv("FIRECRAWL_URL", "http://127.0.0.1:13002").rstrip("/")
+    parts = urlsplit(base)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path
+        or parts.query
+        or parts.fragment
+    ):
+        raise ValueError("FIRECRAWL_URL deve indicar a origem da API sem /v2")
     try:
         response = _http.request(
-            "POST", f"{BASE_URL}/{endpoint}", json=payload, redirect=False
+            "POST",
+            f"{base}/v2/{endpoint}",
+            json=payload,
+            redirect=False,
+            preload_content=False,
         )
+        try:
+            if not 200 <= response.status < 300:
+                raise RuntimeError(f"Firecrawl HTTP {response.status}")
+            body = response.read(MAX_RESPONSE + 1)
+            if len(body) > MAX_RESPONSE:
+                raise ValueError("Resposta Firecrawl excede o limite")
+        finally:
+            response.close()
+            response.release_conn()
     except (urllib3.exceptions.HTTPError, OSError):
-        raise RuntimeError("Firecrawl local indisponível") from None
-    if not 200 <= response.status < 300:
-        raise RuntimeError(f"Firecrawl HTTP {response.status}")
+        raise RuntimeError("Firecrawl indisponível") from None
     try:
-        result = json.loads(response.data)
+        result = json.loads(body)
     except ValueError:
         raise ValueError("JSON inválido do Firecrawl") from None
     if not isinstance(result, dict) or result.get("success") is not True:
@@ -30,11 +55,20 @@ def _post(endpoint: str, payload: dict) -> dict:
     return result["data"]
 
 
-def scrape(url: str, *, render_html: bool = False) -> dict:
+def scrape(
+    url: str,
+    *,
+    render_html: bool = False,
+    wait_for_ms: int = 0,
+    preserve_pdf: bool = False,
+) -> dict:
     fmt = "html" if render_html else "markdown"
     payload = {"url": url, "formats": [fmt], "onlyMainContent": not render_html}
-    if render_html:
-        payload["waitFor"] = 5000
+    if wait_for_ms:
+        payload["waitFor"] = wait_for_ms
+    if preserve_pdf:
+        # Keep the original PDF for page-level evidence and local OCR.
+        payload["parsers"] = []
     data = _post("scrape", payload)
     meta = data.get("metadata")
     if not isinstance(meta, dict) or type(meta.get("statusCode")) is not int:

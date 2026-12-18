@@ -1,12 +1,22 @@
 import json
-from types import SimpleNamespace
+from io import BytesIO
 
 import pytest
+from urllib3 import HTTPResponse
 
 from integrations import firecrawl
 
 
+def response(status, data):
+    return HTTPResponse(
+        body=BytesIO(data.encode() if isinstance(data, str) else data),
+        status=status,
+        preload_content=False,
+    )
+
+
 def test_local_api_contract(monkeypatch):
+    monkeypatch.delenv("FIRECRAWL_URL", raising=False)
     url = "https://oralsin.gupy.io/jobs/123"
     page = {"markdown": "Texto", "metadata": {"statusCode": 200}}
 
@@ -18,7 +28,7 @@ def test_local_api_contract(monkeypatch):
                 "limit": 150,
                 "sitemap": "include",
             }
-            return SimpleNamespace(
+            return response(
                 status=200, data=json.dumps({"success": True, "links": [{"url": url}]})
             )
         if endpoint == "http://127.0.0.1:13002/v2/search":
@@ -36,9 +46,7 @@ def test_local_api_contract(monkeypatch):
                 "onlyMainContent": True,
             }
             data = page
-        return SimpleNamespace(
-            status=200, data=json.dumps({"success": True, "data": data})
-        )
+        return response(status=200, data=json.dumps({"success": True, "data": data}))
 
     monkeypatch.setattr(firecrawl._http, "request", request)
     assert firecrawl.map_site("https://oralsin.gupy.io/") == [url]
@@ -65,7 +73,24 @@ def test_api_errors(monkeypatch, status, body):
     monkeypatch.setattr(
         firecrawl._http,
         "request",
-        lambda *a, **kw: SimpleNamespace(status=status, data=body),
+        lambda *a, **kw: response(status=status, data=body),
     )
     with pytest.raises((RuntimeError, ValueError)):
         firecrawl.search("dentista", 5)
+
+
+def test_compose_endpoint_and_response_limit(monkeypatch):
+    monkeypatch.setenv("FIRECRAWL_URL", "http://api:3002/")
+    monkeypatch.setattr(firecrawl, "MAX_RESPONSE", 20)
+
+    def request(method, endpoint, **kwargs):
+        assert endpoint == "http://api:3002/v2/scrape"
+        assert kwargs["preload_content"] is False
+        return response(200, b"x" * 21)
+
+    monkeypatch.setattr(firecrawl._http, "request", request)
+    with pytest.raises(ValueError, match="excede"):
+        firecrawl.scrape("https://example.org")
+    monkeypatch.setenv("FIRECRAWL_URL", "http://api:3002/v2")
+    with pytest.raises(ValueError, match="FIRECRAWL_URL"):
+        firecrawl.scrape("https://example.org")

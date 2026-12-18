@@ -42,9 +42,11 @@ sources:
   - id: sesc_rs
     name: SESC RS
     enabled: false
-    listing_url: null
-    adapter: null
-    allowed_domains: []
+    listing_url: https://www.trabalhenosistema.com.br/vagas/vagas-disponiveis
+    adapter: firecrawl
+    allowed_domains: [www.trabalhenosistema.com.br]
+    wait_for_ms: 5000
+    link_selector: 'a[href*="/vaga/vagas-disponiveis/"]:has(h3:-soup-contains("SESC", "Sesc"))'
     interval_minutes: 360
     ocr: auto
   - id: sesi_rs
@@ -75,7 +77,7 @@ sources:
     name: Prefeitura de Porto Alegre — concursos em andamento
     enabled: false
     listing_url: https://prefeitura.poa.br/smap/concursos-em-andamento
-    adapter: html
+    adapter: firecrawl
     allowed_domains: [prefeitura.poa.br, www.prefeitura.poa.br]
     link_selector: 'a[href*="/sites/"][href*="abertura" i][href$=".pdf" i]'
     interval_minutes: 120

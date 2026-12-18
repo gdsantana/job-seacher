@@ -1,5 +1,6 @@
 """Controlled end-to-end collection: no external services or network."""
 
+import base64
 from copy import deepcopy
 from datetime import datetime
 
@@ -18,7 +19,7 @@ NOW = datetime.fromisoformat("2026-12-18T10:00:00-03:00").timestamp()
 SOURCE = {
     "id": "example",
     "enabled": True,
-    "adapter": "html",
+    "adapter": "firecrawl",
     "listing_url": "https://example.org/list",
     "allowed_domains": ["example.org"],
     "link_selector": "a.notice",
@@ -51,23 +52,22 @@ def scenario(tmp_path, monkeypatch):
     }
     profile = {**deepcopy(PROFILE), "id": "dentista", "source_ids": []}
 
-    def get(self, url, etag=None, last_modified=None):
-        if url.endswith("/list"):
-            content, kind = (
-                b'<a class="notice" href="/edital.pdf">Edital</a>',
-                "text/html",
-            )
-        else:
-            assert url == "https://example.org/edital.pdf"
-            content, kind = state["pdf"], "application/pdf"
-        return {
+    def get(endpoint, payload):
+        assert endpoint == "scrape"
+        url = payload["url"]
+        listing = url.endswith("/list")
+        meta = {
             "url": url,
-            "content": content,
-            "content_type": kind,
-            "etag": None,
-            "last_modified": None,
-            "unchanged": False,
+            "statusCode": 200,
+            "contentType": "text/html" if listing else "application/pdf",
         }
+        if listing:
+            return {
+                "metadata": meta,
+                "html": '<a class="notice" href="/edital.pdf">Edital</a>',
+            }
+        assert url == "https://example.org/edital.pdf" and payload["parsers"] == []
+        return {"metadata": meta, "markdown": base64.b64encode(state["pdf"]).decode()}
 
     def ocr(page, deadline, clip):
         state["ocr"] += 1
@@ -99,7 +99,9 @@ def scenario(tmp_path, monkeypatch):
             raise integrations.RetryableError("temporary")
         return "discord-id"
 
-    monkeypatch.setattr(discovery.PublicHTTPClient, "get", get)
+    monkeypatch.setattr(discovery, "_target", lambda *_: None)
+    monkeypatch.setattr(discovery.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(discovery.firecrawl, "_post", get)
     monkeypatch.setattr(extraction, "_ocr", ocr)
     monkeypatch.setattr(integrations, "classify", classify)
     monkeypatch.setattr(integrations, "import_job", import_job)

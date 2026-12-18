@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from discovery import DiscoveryError, collector
+from discovery import collector
 from storage import claim, connect
 
 
@@ -24,8 +24,7 @@ class Adapter:
 def setup(tmp_path, monkeypatch):
     monkeypatch.setitem(collector.ADAPTERS, "mock", Adapter)
     Adapter.result = {
-        "unchanged": False,
-        "checkpoint": {"etag": "list"},
+        "checkpoint": {},
         "references": [
             {
                 "url": "https://example.org/a",
@@ -35,11 +34,8 @@ def setup(tmp_path, monkeypatch):
         ],
     }
     Adapter.response = {
-        "unchanged": False,
         "content": b"pdf",
         "content_type": "application/pdf",
-        "etag": "v1",
-        "last_modified": None,
     }
     return connect(tmp_path / "db"), {"id": "s", "adapter": "mock"}
 
@@ -58,17 +54,12 @@ def test_discovery_revalidation_and_version_reuse(setup):
         db.execute("SELECT count(*) FROM tasks WHERE stage='extract'").fetchone()[0]
         == 1
     )
-    Adapter.result = {
-        "unchanged": True,
-        "checkpoint": {"etag": "list"},
-        "references": [],
-    }
     assert collector.discover(db, source, 4) == 2
     assert db.execute("SELECT count(*) FROM documents").fetchone()[0] == 2
     assert db.execute("SELECT last_success FROM sources").fetchone()[0] == 4
 
 
-def test_fetch_stale_lease_rolls_back_and_invalid_304(setup):
+def test_fetch_stale_lease_rolls_back_and_retries(setup):
     db, source = setup
     collector.discover(db, source, 1)
     task = claim(db, "worker", 2, ttl=1)
@@ -76,10 +67,8 @@ def test_fetch_stale_lease_rolls_back_and_invalid_304(setup):
         collector.fetch(db, task, source, lambda: 3)
     assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
     task = claim(db, "worker2", 3)
-    Adapter.response = {"unchanged": True}
-    with pytest.raises(DiscoveryError):
-        collector.fetch(db, task, source, lambda: 4)
-    assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
+    collector.fetch(db, task, source, lambda: 4)
+    assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 1
 
 
 def test_reappearing_version_is_reanalyzed_without_extract(setup):
@@ -138,8 +127,7 @@ def test_new_listing_keeps_old_attachments_but_not_old_pages(setup):
     collector.discover(db, source, 1)
     db.execute("UPDATE tasks SET state='completed'")
     Adapter.result = {
-        "unchanged": False,
-        "checkpoint": {"etag": "next"},
+        "checkpoint": {},
         "references": [],
     }
     assert collector.discover(db, source, 2) == 1
@@ -148,11 +136,6 @@ def test_new_listing_keeps_old_attachments_but_not_old_pages(setup):
     ).fetchall()
     assert [row[0] for row in pending] == ["https://example.org/b"]
     db.execute("UPDATE tasks SET state='completed'")
-    Adapter.result = {
-        "unchanged": True,
-        "checkpoint": {"etag": "next"},
-        "references": [],
-    }
     assert collector.discover(db, source, 3) == 1
     pending = db.execute(
         "SELECT d.canonical_url FROM tasks t JOIN documents d ON d.id=CAST(t.key AS INTEGER) WHERE t.state='pending'"

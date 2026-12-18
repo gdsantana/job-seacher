@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from discovery import ADAPTERS, DiscoveryError
+from discovery import ADAPTERS
 from storage import complete, enqueue, transaction
 
 
@@ -19,41 +19,30 @@ def discover(db, source: dict, now: float) -> int:
             "INSERT INTO sources(id) VALUES (?) ON CONFLICT(id) DO NOTHING",
             (source_id,),
         )
-        # A 304 keeps the last listing membership; attachments remain independently tracked.
-        if result["unchanged"]:
-            current_ids = (checkpoint or {}).get("_document_ids")
-            if current_ids is None:
-                current_ids = [
-                    row["id"]
-                    for row in db.execute(
-                        "SELECT id FROM documents WHERE source_id=?", (source_id,)
-                    )
-                ]
-        else:
-            current_ids = []
-            for reference in result["references"]:
-                url = reference["url"]
-                attachments = reference.get("attachments", [])
+        current_ids = []
+        for reference in result["references"]:
+            url = reference["url"]
+            attachments = reference.get("attachments", [])
+            db.execute(
+                "INSERT INTO documents(source_id,canonical_url,origin_url,links) VALUES(?,?,?,?) ON CONFLICT(source_id,canonical_url) DO UPDATE SET origin_url=excluded.origin_url, links=excluded.links",
+                (
+                    source_id,
+                    url,
+                    reference.get("origin_url"),
+                    json.dumps(attachments),
+                ),
+            )
+            current_ids.append(
                 db.execute(
-                    "INSERT INTO documents(source_id,canonical_url,origin_url,links) VALUES(?,?,?,?) ON CONFLICT(source_id,canonical_url) DO UPDATE SET origin_url=excluded.origin_url, links=excluded.links",
-                    (
-                        source_id,
-                        url,
-                        reference.get("origin_url"),
-                        json.dumps(attachments),
-                    ),
+                    "SELECT id FROM documents WHERE source_id=? AND canonical_url=?",
+                    (source_id, url),
+                ).fetchone()["id"]
+            )
+            for attachment in attachments:
+                db.execute(
+                    "INSERT INTO documents(source_id,canonical_url,origin_url) VALUES(?,?,?) ON CONFLICT(source_id,canonical_url) DO NOTHING",
+                    (source_id, attachment, url),
                 )
-                current_ids.append(
-                    db.execute(
-                        "SELECT id FROM documents WHERE source_id=? AND canonical_url=?",
-                        (source_id, url),
-                    ).fetchone()["id"]
-                )
-                for attachment in attachments:
-                    db.execute(
-                        "INSERT INTO documents(source_id,canonical_url,origin_url) VALUES(?,?,?) ON CONFLICT(source_id,canonical_url) DO NOTHING",
-                        (source_id, attachment, url),
-                    )
 
         ids = set(current_ids)
         ids.update(
@@ -94,53 +83,28 @@ def fetch(db, task, source: dict, clock) -> None:
     if document is None:
         raise ValueError("Document not found")
     result = ADAPTERS[source["adapter"]](source).fetch(
-        {
-            "url": document["canonical_url"],
-            "etag": document["etag"],
-            "last_modified": document["last_modified"],
-        }
+        {"url": document["canonical_url"]}
     )
+    content = result["content"]
+    digest = hashlib.sha256(content).hexdigest()
     now = clock()
     with transaction(db):
-        if result["unchanged"]:
-            version = db.execute(
-                "SELECT * FROM versions WHERE id=? AND document_id=?",
-                (document["current_version_id"], document["id"]),
-            ).fetchone()
-            if version is None or (
-                version["extracted_at"] is None and version["content"] is None
-            ):
-                raise DiscoveryError("304 sem versão local íntegra")
-        else:
-            content = result["content"]
-            digest = hashlib.sha256(content).hexdigest()
-            db.execute(
-                "INSERT INTO versions(document_id,sha256,content,content_type) VALUES(?,?,?,?) ON CONFLICT(document_id,sha256) DO NOTHING",
-                (document["id"], digest, content, result["content_type"]),
-            )
-            version = db.execute(
-                "SELECT * FROM versions WHERE document_id=? AND sha256=?",
-                (document["id"], digest),
-            ).fetchone()
-            if version["extracted_at"] is None and version["content"] is None:
-                db.execute(
-                    "UPDATE versions SET content=?,content_type=? WHERE id=?",
-                    (content, result["content_type"], version["id"]),
-                )
         db.execute(
-            "UPDATE documents SET current_version_id=?,last_checked=?,http_status=?,etag=?,last_modified=? WHERE id=?",
-            (
-                version["id"],
-                now,
-                304 if result["unchanged"] else 200,
-                result.get("etag") or document["etag"]
-                if result["unchanged"]
-                else result.get("etag"),
-                result.get("last_modified") or document["last_modified"]
-                if result["unchanged"]
-                else result.get("last_modified"),
-                document["id"],
-            ),
+            "INSERT INTO versions(document_id,sha256,content,content_type) VALUES(?,?,?,?) ON CONFLICT(document_id,sha256) DO NOTHING",
+            (document["id"], digest, content, result["content_type"]),
+        )
+        version = db.execute(
+            "SELECT * FROM versions WHERE document_id=? AND sha256=?",
+            (document["id"], digest),
+        ).fetchone()
+        if version["extracted_at"] is None and version["content"] is None:
+            db.execute(
+                "UPDATE versions SET content=?,content_type=? WHERE id=?",
+                (content, result["content_type"], version["id"]),
+            )
+        db.execute(
+            "UPDATE documents SET current_version_id=?,last_checked=?,http_status=200,etag=NULL,last_modified=NULL WHERE id=?",
+            (version["id"], now, document["id"]),
         )
         if version["extracted_at"] is None:
             enqueue(

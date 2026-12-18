@@ -64,6 +64,11 @@ def extract(content: bytes, content_type: str) -> list[dict]:
         raise ValueError("Document is empty or exceeds extraction limits")
     kind = content_type.split(";", 1)[0].strip().lower()
     try:
+        if kind == "text/markdown":
+            text = content.decode().strip()
+            if not text:
+                raise ValueError("Firecrawl returned no text")
+            return [{"page": 0, "text": text, "method": "firecrawl"}]
         if kind in ("text/html", "application/xhtml+xml"):
             soup = BeautifulSoup(content, "html.parser")
             for node in soup(["script", "style", "nav", "footer", "header"]):

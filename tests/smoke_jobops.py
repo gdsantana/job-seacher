@@ -1,5 +1,6 @@
 """Opt-in test for an empty, network-isolated JobOps container, never the homelab."""
 
+import base64
 import json
 import os
 import secrets
@@ -39,7 +40,7 @@ def smoke():
     profiles[0]["accepted_modalities"] = ["presencial"]
     source = {
         "id": "example",
-        "adapter": "html",
+        "adapter": "firecrawl",
         "enabled": True,
         "listing_url": "https://example.org/list",
         "allowed_domains": ["example.org"],
@@ -47,16 +48,22 @@ def smoke():
     }
     pdf = sample_pdf()
 
-    def get(url, *args):
+    def get(endpoint, payload):
+        assert endpoint == "scrape"
+        url = payload["url"]
         listing = url.endswith("/list")
-        return {
+        meta = {
             "url": url,
-            "unchanged": False,
-            "content": b'<a href="/edital.pdf">Edital</a>' if listing else pdf,
-            "content_type": "text/html" if listing else "application/pdf",
-            "etag": None,
-            "last_modified": None,
+            "statusCode": 200,
+            "contentType": "text/html" if listing else "application/pdf",
         }
+        if listing:
+            return {
+                "metadata": meta,
+                "html": '<a class="notice" href="/edital.pdf">Edital</a>',
+            }
+        assert url == "https://example.org/edital.pdf" and payload["parsers"] == []
+        return {"metadata": meta, "markdown": base64.b64encode(pdf).decode()}
 
     def classify(pages, keywords):
         assert [p["page"] for p in pages] == [1, 4, 9]
@@ -81,7 +88,8 @@ def smoke():
 
     now = datetime.fromisoformat("2026-12-18T10:00:00-03:00").timestamp()
     with (
-        patch("discovery.PublicHTTPClient.get", side_effect=get),
+        patch("discovery._target"),
+        patch("integrations.firecrawl._post", side_effect=get),
         patch("integrations.classify", side_effect=classify) as model,
         patch("integrations.notify", return_value="simulated") as notify,
     ):

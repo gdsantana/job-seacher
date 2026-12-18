@@ -9,9 +9,19 @@ services:
     env_file:
       - path: .env
         required: false
+    environment:
+      FIRECRAWL_URL: http://api:3002
+    networks:
+      - default
+      - firecrawl
     volumes:
       - ../config:/app/config:ro
       - collector_data:/app/data
 
 volumes:
   collector_data:
+
+networks:
+  firecrawl:
+    external: true
+    name: job-searcher-firecrawl-poc_default

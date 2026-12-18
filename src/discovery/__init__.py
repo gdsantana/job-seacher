@@ -1,13 +1,15 @@
-"""Public HTML discovery with a connection pinned to a validated address."""
+"""Discover approved links and collect their contents exclusively via Firecrawl."""
 
+import base64
 import ipaddress
 import socket
 import threading
 import time
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
-import urllib3
 from bs4 import BeautifulSoup
+
+from integrations import firecrawl
 
 
 class DiscoveryError(Exception):
@@ -23,23 +25,28 @@ _locks_guard = threading.Lock()
 _last_request = {}
 
 
-def _target(url, allowed):
-    parts = urlsplit(url)
-    if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
-        or parts.username
-        or parts.password
-    ):
+def _host(url, allowed):
+    if not isinstance(url, str) or "\\" in url or any(c.isspace() for c in url):
         raise DiscoveryError("URL inválida")
-    host = parts.hostname.lower().rstrip(".")
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower().rstrip(".")
+        _ = parts.port
+    except ValueError:
+        raise DiscoveryError("URL inválida") from None
+    if parts.scheme not in ("http", "https") or not host or parts.username is not None:
+        raise DiscoveryError("URL inválida")
     if host not in {d.lower().rstrip(".") for d in allowed}:
         raise DiscoveryError("Domínio não permitido")
+    return host
+
+
+def _target(url, allowed):
+    host = _host(url, allowed)
     try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
         addresses = {
             item[4][0]
-            for item in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
         }
         if not addresses or any(
             not ipaddress.ip_address(ip).is_global for ip in addresses
@@ -47,143 +54,78 @@ def _target(url, allowed):
             raise DiscoveryError("Destino não público")
     except (OSError, ValueError) as exc:
         raise DiscoveryError("Falha ao resolver destino") from exc
-    return parts, host, port, min(addresses)
+    return host
 
 
-class PublicHTTPClient:
-    def __init__(
-        self,
-        allowed_domains,
-        *,
-        timeout=15,
-        max_bytes=10_000_000,
-        max_redirects=5,
-        interval=1,
-    ):
-        self.allowed_domains = allowed_domains
-        self.timeout, self.max_bytes, self.max_redirects, self.interval = (
-            timeout,
-            max_bytes,
-            max_redirects,
-            interval,
-        )
-
-    def get(self, url, etag=None, last_modified=None):
-        headers = {"User-Agent": "job-searcher/1.0", "Accept-Encoding": "identity"}
-        if etag:
-            headers["If-None-Match"] = etag
-        if last_modified:
-            headers["If-Modified-Since"] = last_modified
-        for redirects in range(self.max_redirects + 1):
-            parts, host, port, address = _target(url, self.allowed_domains)
-            authority = f"[{host}]" if ":" in host else host
-            if port != (443 if parts.scheme == "https" else 80):
-                authority += f":{port}"
-            headers["Host"] = authority
-            with _locks_guard:
-                lock = _locks.setdefault(host, threading.Lock())
-            with lock:
-                delay = self.interval - (time.monotonic() - _last_request.get(host, 0))
-                if delay > 0:
-                    time.sleep(delay)
-                pool_cls = (
-                    urllib3.HTTPSConnectionPool
-                    if parts.scheme == "https"
-                    else urllib3.HTTPConnectionPool
-                )
-                kwargs = {
-                    "timeout": urllib3.Timeout(total=self.timeout),
-                    "retries": False,
-                }
-                if parts.scheme == "https":
-                    kwargs.update(
-                        assert_hostname=host,
-                        server_hostname=host,
-                        cert_reqs="CERT_REQUIRED",
-                    )
-                pool = pool_cls(address, port, **kwargs)
-                try:
-                    path = urlunsplit(("", "", parts.path or "/", parts.query, ""))
-                    response = pool.request(
-                        "GET",
-                        path,
-                        headers=headers,
-                        redirect=False,
-                        preload_content=False,
-                    )
-                    _last_request[host] = time.monotonic()
-                    try:
-                        if response.status in (301, 302, 303, 307, 308):
-                            location = response.headers.get("Location")
-                            if not location or redirects == self.max_redirects:
-                                raise DiscoveryError(
-                                    "Redirecionamento inválido ou limite excedido"
-                                )
-                            url = urljoin(url, location)
-                            # Validators belong to the original resource, not another URL.
-                            headers.pop("If-None-Match", None)
-                            headers.pop("If-Modified-Since", None)
-                            continue
-                        if response.status != 304 and not 200 <= response.status < 300:
-                            raise DiscoveryError(f"HTTP {response.status}")
-                        content = (
-                            response.read(self.max_bytes + 1)
-                            if response.status != 304
-                            else b""
-                        )
-                        if len(content) > self.max_bytes:
-                            raise DiscoveryError("Conteúdo excede o limite")
-                        return {
-                            "url": url,
-                            "content": content,
-                            "content_type": response.headers.get("Content-Type", ""),
-                            "etag": response.headers.get("ETag"),
-                            "last_modified": response.headers.get("Last-Modified"),
-                            "unchanged": response.status == 304,
-                        }
-                    finally:
-                        response.close()
-                finally:
-                    pool.close()
-        raise DiscoveryError("Limite de redirecionamentos excedido")
-
-
-class HTMLAdapter:
+class FirecrawlAdapter:
     def __init__(self, source):
-        self.source = source
-        self.client = PublicHTTPClient(source["allowed_domains"])
+        self.allowed = source["allowed_domains"]
+        self.wait = source.get("wait_for_ms", 0)
+
+    def _link(self, base, href):
+        url = urldefrag(urljoin(base, href)).url
+        _host(url, self.allowed)
+        return url
+
+    def _scrape(self, url, *, listing):
+        host = _target(url, self.allowed)
+        with _locks_guard:
+            lock = _locks.setdefault(host, threading.Lock())
+        with lock:
+            delay = _last_request.get(host, 0) + 1 - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            try:
+                data = firecrawl.scrape(
+                    url,
+                    render_html=listing,
+                    wait_for_ms=self.wait,
+                    preserve_pdf=not listing,
+                )
+            except (RuntimeError, TypeError, ValueError) as exc:
+                raise DiscoveryError("Falha ao coletar via Firecrawl") from exc
+            finally:
+                _last_request[host] = time.monotonic()
+        final = data["metadata"].get("url")
+        if final != url:
+            _target(final, self.allowed)
+        return data
 
     def fetch(self, reference):
-        return self.client.get(
-            reference["url"], reference.get("etag"), reference.get("last_modified")
+        data = self._scrape(reference["url"], listing=False)
+        kind = (
+            str(data["metadata"].get("contentType", "")).split(";")[0].lower().strip()
         )
+        text = data["markdown"]
+        if kind == "application/pdf":
+            try:
+                content = base64.b64decode(text, validate=True)
+            except ValueError:
+                raise DiscoveryError("PDF inválido do Firecrawl") from None
+            if b"%PDF-" not in content[:1024]:
+                raise DiscoveryError("Resposta não contém um PDF")
+        elif kind in ("text/html", "application/xhtml+xml", "text/plain"):
+            if urlsplit(reference["url"]).path.lower().endswith(".pdf"):
+                raise DiscoveryError(
+                    "O endereço do edital devolveu uma página em vez do PDF"
+                )
+            content, kind = text.encode(), "text/markdown"
+        else:
+            raise DiscoveryError("Tipo de documento não suportado pelo Firecrawl")
+        if len(content) > 10_000_000:
+            raise DiscoveryError("Conteúdo excede o limite")
+        return {"content": content, "content_type": kind}
 
     def discover(self, source, checkpoint):
-        checkpoint = checkpoint or {}
         url = source["listing_url"]
         visited, references = set(), {}
-        max_pages = source.get("max_pages", 10)
-        for page in range(max_pages):
+        for _ in range(source.get("max_pages", 10)):
             if url in visited:
                 raise DiscoveryError("Ciclo de paginação")
             visited.add(url)
-            result = self.client.get(
-                url,
-                checkpoint.get("etag")
-                if page == 0 and not source.get("next_selector")
-                else None,
-                checkpoint.get("last_modified")
-                if page == 0 and not source.get("next_selector")
-                else None,
-            )
-            if result["unchanged"]:
-                return {"references": [], "checkpoint": checkpoint, "unchanged": True}
-            if page == 0:
-                next_checkpoint = {
-                    "etag": result["etag"],
-                    "last_modified": result["last_modified"],
-                }
-            soup = BeautifulSoup(result["content"], "html.parser")
+            data = self._scrape(url, listing=True)
+            origin = data["metadata"]["url"]
+            soup = BeautifulSoup(data["html"], "html.parser")
             links = soup.select(source["link_selector"])
             if not links and not (
                 source.get("empty_selector")
@@ -193,18 +135,18 @@ class HTMLAdapter:
             for link in links:
                 if not link.get("href"):
                     continue
-                target = urljoin(result["url"], link["href"])
+                target = self._link(origin, link["href"])
                 if target not in references:
                     references[target] = {
                         "url": target,
                         "title": link.get_text(" ", strip=True),
-                        "origin_url": result["url"],
+                        "origin_url": origin,
                         "attachments": [],
                     }
                 if source.get("attachment_selector"):
                     for attachment in link.parent.select(source["attachment_selector"]):
                         if attachment.get("href"):
-                            attachment_url = urljoin(result["url"], attachment["href"])
+                            attachment_url = self._link(origin, attachment["href"])
                             if attachment_url not in references[target]["attachments"]:
                                 references[target]["attachments"].append(attachment_url)
             next_link = (
@@ -215,11 +157,10 @@ class HTMLAdapter:
             if not next_link or not next_link.get("href"):
                 return {
                     "references": list(references.values()),
-                    "checkpoint": next_checkpoint,
-                    "unchanged": False,
+                    "checkpoint": {},
                 }
-            url = urljoin(result["url"], next_link["href"])
+            url = self._link(origin, next_link["href"])
         raise DiscoveryError("Limite de páginas excedido")
 
 
-ADAPTERS = {"html": HTMLAdapter}
+ADAPTERS = {"firecrawl": FirecrawlAdapter}

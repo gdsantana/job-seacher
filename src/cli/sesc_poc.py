@@ -21,7 +21,7 @@ OUTPUT = Path("data/sesc-poa.json")
 
 
 def _page(url):
-    page = scrape(url, render_html=True)
+    page = scrape(url, render_html=True, wait_for_ms=5000)
     if page["metadata"].get("url") != url:
         raise ValueError("O portal redirecionou a página solicitada")
     return BeautifulSoup(page["html"], "html.parser")

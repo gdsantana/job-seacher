@@ -25,6 +25,7 @@ _SOURCE_KEYS = {
     "next_selector",
     "attachment_selector",
     "max_pages",
+    "wait_for_ms",
 }
 _PROFILE_KEYS = {
     "id",
@@ -158,12 +159,16 @@ def load_config(directory, adapters):
             if not isinstance(adapter, str) or adapter not in adapters:
                 _fail(f"{where}.adapter", "adaptador desconhecido")
             _public_url(url, domains, f"{where}.listing_url")
-        if adapter == "html":
+        if "wait_for_ms" in src and (
+            type(src["wait_for_ms"]) is not int or not 0 <= src["wait_for_ms"] <= 30000
+        ):
+            _fail(f"{where}.wait_for_ms", "inteiro entre 0 e 30000 obrigatório")
+        if adapter == "firecrawl":
             if (
                 not isinstance(src.get("link_selector"), str)
                 or not src["link_selector"].strip()
             ):
-                _fail(f"{where}.link_selector", "seletor obrigatório para HTML")
+                _fail(f"{where}.link_selector", "seletor obrigatório para Firecrawl")
             for key in (
                 "link_selector",
                 "empty_selector",

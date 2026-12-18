@@ -1,32 +1,60 @@
-# Coleta de vagas com Firecrawl local
+# Operar o Firecrawl no Job Searcher
 
-Esta prova mede se conseguimos descobrir anúncios públicos e extrair campos conferíveis em JSON. Usa [Firecrawl hospedado localmente](https://docs.firecrawl.dev/contributing/self-host), Docker Compose, Python 3.12+ e uv. Precisa de internet para consultar os sites. A API fica em `127.0.0.1:13002` sem autenticação. Execute em uma máquina de confiança. O coletor não abre o banco do MVP, não envia dados ao Hermes e não publica vagas ou alertas.
+O [Firecrawl auto-hospedado](https://docs.firecrawl.dev/contributing/self-host) é o único motor de acesso aos portais. A [decisão 002](architecture/adr/002-firecrawl.md) registra os motivos e as responsabilidades. As fontes reais continuam desativadas até a validação do piloto.
 
-## Repetir na raiz do projeto
+## Iniciar o serviço
 
-Os cinco contêineres usados no teste local ficaram parados. Se ainda estiverem disponíveis, retome com `POC_DB_PASSWORD=unused docker compose -f deploy/firecrawl.compose.yaml start` e siga a partir do comando `curl`. O valor temporário só permite ao Compose ler o arquivo. O comando `start` preserva a senha original dos contêineres.
+Na raiz do projeto, use Docker Compose, Python 3.12+ e uv. A API local em `127.0.0.1:13002` não exige chave. Não exponha essa porta fora da máquina. A instância precisa de internet para acessar os sites.
 
-Em uma instalação nova, execute o bloco completo no mesmo terminal. O PostgreSQL é exclusivo do ambiente temporário do Firecrawl.
+Em uma instalação nova, execute os comandos abaixo. Guarde a senha gerada em um gerenciador de segredos para uma eventual recriação com o mesmo banco. A senha do PostgreSQL pertence à instalação do Firecrawl.
 
 ```sh
 uv sync --frozen
 export POC_DB_PASSWORD="$(openssl rand -hex 24)"
 docker compose -f deploy/firecrawl.compose.yaml up -d
-curl -fsS --retry 20 --retry-connrefused --retry-delay 3 http://127.0.0.1:13002/ -o /dev/null
+```
+
+Se os contêineres já existem e estão parados, use apenas `POC_DB_PASSWORD=unused docker compose -f deploy/firecrawl.compose.yaml start`. O valor temporário satisfaz a leitura do Compose. O comando `start` mantém as credenciais originais. Os nomes do projeto Docker e da variável preservam a instalação das provas iniciais.
+
+## Validar sem publicar
+
+```sh
+curl -fsS --retry 20 --retry-all-errors --retry-delay 3 http://127.0.0.1:13002/ -o /dev/null
+uv run --frozen job-searcher config validate
+uv run --frozen job-searcher sources test prefeitura_poa
+uv run --frozen job-searcher sources test sesc_rs
+```
+
+Os testes de fonte mostram referências da listagem e dispensam Hermes, JobOps e Discord. Não alteram a fila. Na sessão de 18/12/2026 a Prefeitura retornou 23 referências a PDFs, incluindo anexos. O seletor do Sesc encontrou 16 anúncios no estado, oito deles em Porto Alegre.
+
+## Migrar fontes e executar em Docker
+
+1. Em configurações próprias, substitua `adapter: html` por `adapter: firecrawl`. Mantenha URL, domínios, seletores e intervalos. Configure `wait_for_ms` se o conteúdo depender de JavaScript. A validação recusa o adaptador antigo. Fontes pendentes continuam com adaptador e URL nulos.
+2. No host, o cliente usa `http://127.0.0.1:13002` por padrão. Para outra instância privada, defina `FIRECRAWL_URL` com a origem, sem o sufixo `/v2`. O cliente atual usa a API auto-hospedada sem autenticação.
+3. No Docker, o [coletor](../deploy/compose.yaml) acessa `http://api:3002` pela rede externa `job-searcher-firecrawl-poc_default`. Inicie o Firecrawl antes do coletor. Para testar somente a rede e a listagem, use `docker compose -f deploy/compose.yaml run --build --rm --no-deps collector sources test sesc_rs`.
+4. Para habilitar a agenda depois do aceite de uma fonte, siga a [operação do MVP](retomada.md#operação-e-recuperação). Para parar a instalação local, pare antes o coletor se estiver ativo e depois execute `POC_DB_PASSWORD=unused docker compose -f deploy/firecrawl.compose.yaml stop`.
+
+## Falhas e limites
+
+- O cliente limita a resposta a 16 MiB e o adaptador aceita até 10 milhões de bytes por documento. Os tempos de conexão e leitura são de 5 e 65 segundos. O coletor serializa chamadas por domínio com intervalo de um segundo por processo.
+- Se o Firecrawl falhar, a descoberta registra a tentativa e mantém o último lote. Tarefas de leitura têm até cinco tentativas antes de revisão. Uma listagem sem links exige um seletor de vazio reconhecido. Não existe acesso direto de contingência.
+- O coletor confere os domínios, a resolução pública do destino inicial e a URL final informada. O Firecrawl segue os redirecionamentos internos. Validar a política de saída da rede do serviço antes de ativar fontes.
+- Os detalhes web viram Markdown. Para PDFs, o Firecrawl entrega o arquivo original. Uma resposta HTML no lugar de uma URL de PDF gera erro. Imagens avulsas ainda precisam de validação de transporte pelo Firecrawl.
+
+## Amostras locais em JSON
+
+Os dois comandos de amostra usam o mesmo cliente Firecrawl e gravam apenas arquivos em `data/`. Não abrem o banco do MVP nem publicam vagas.
+
+### Dentistas na Gupy
+
+```sh
 uv run --frozen python -m cli.firecrawl_poc
 uv run --frozen python -m json.tool --no-ensure-ascii data/firecrawl-poa.json
 ```
 
 Confira `collected_at`, `errors`, as URLs e as evidências de cada vaga. Se nenhuma vaga passar pelo filtro, a CLI imprime o relatório de diagnóstico na saída de erro, retorna 1 e preserva o JSON anterior. Com resultados parciais, grava os sucessos e os erros juntos.
 
-Para parar e manter o ambiente para o próximo teste, execute o comando abaixo. O JSON local permanece em `data/`, ignorado pelo Git.
-
-```sh
-POC_DB_PASSWORD=unused docker compose -f deploy/firecrawl.compose.yaml stop
-unset POC_DB_PASSWORD
-```
-
-## Testar uma vaga do Sesc em Porto Alegre
+### Testar uma vaga do Sesc em Porto Alegre
 
 Com o Firecrawl em execução, rode os comandos abaixo na raiz do projeto.
 

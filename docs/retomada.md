@@ -2,6 +2,15 @@
 
 O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para localizar os marcos locais e `git status --short` para conferir trabalho pendente. Não há publicação automática dos commits.
 
+## Coleta web em 18/12/2026
+
+O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na CLI e na agenda. Iniciar o serviço antes de testar fontes. As dez fontes cadastradas permanecem desativadas. O próximo passo de infraestrutura é conferir o isolamento e medir os recursos do Firecrawl na VM.
+
+- Prefeitura — 23 referências a PDF na listagem. O edital 044/2026, verificado à parte, manteve o SHA-256 original e as 30 páginas.
+- Sesc — 16 referências no estado e oito em Porto Alegre. A CLI em Docker confirmou a comunicação com a API. Em dois ciclos da vaga 39761 com SQLite temporário, houve um documento, uma versão e uma extração. A validação terminou antes da classificação, sem integrações de saída.
+- A [amostra Gupy](firecrawl.md) continua independente da agenda. A repetição de uma vaga até o JobOps e o Discord é coberta por testes simulados. O piloto com integrações reais continua pendente.
+- Na validação da migração, 108 testes passaram no host. O teste de OCR foi pulado pela ausência do Tesseract local. Na imagem Docker sem rede, a leitura da página 4 do PDF sintético confirmou o código A1, a jornada de 20h e a especialidade Odontopediatria.
+
 ## Plano 01 — contrato observado em ambiente isolado
 
 Em 18/12/2026, clone separado [JobOps v0.14.0, revisão 7fac74f](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/api/routes/manual-jobs.ts#L280). Imagem testada `ghcr.io/dakheera47/job-ops@sha256:4e94e734b03030a6299b4562d9d52b21185d7e3b797342bb30926039dfc92ab1`. Contêiner sem rede externa, armazenamento temporário, usuário sintético. Para repetir, use instância descartável vazia, configure a conta local e faça login via `POST /api/auth/login` com username e password. Use `data.token` como Bearer sem gravá-lo.
@@ -52,15 +61,15 @@ O último comando constrói a imagem local e inicia uma instância descartável 
 ## Fontes públicas inspecionadas
 
 - [Hospital Vila Nova](https://ssvn.com.br/trabalhe-conosco/) — a página em `ssvn.com.br` apresentou formulário para envio de currículo. Não identificamos uma listagem pública de vagas das UPAs nem um formato de anexo para implementar o conector. Não preencher o formulário. Manter `vila_nova` desativada até obter uma fonte adequada.
-- [Prefeitura de Porto Alegre](https://prefeitura.poa.br/smap/concursos-em-andamento) — o comando `sources test prefeitura_poa` encontrou 23 referências PDF com “abertura” no endereço, incluindo anexos. O cliente baixou um edital de 580.221 bytes, com 40 páginas e texto na primeira. Essa contagem não representa vagas. O seletor é uma amostra e pode perder links com outros nomes. Os PDFs são processados individualmente. Uma data publicada apenas em anexo separado exige conferência humana.
-- Conferir termos e regras de acesso antes de habilitar cada fonte. O cliente valida domínios, IPs, redirecionamentos e limites. A consulta de regras em `robots.txt` foi manual. As demais operadoras das UPAs ainda precisam ser identificadas.
+- [Prefeitura de Porto Alegre](https://prefeitura.poa.br/smap/concursos-em-andamento) — o comando `sources test prefeitura_poa` encontrou 23 referências PDF com “abertura” no endereço, incluindo anexos. No teste anterior à migração, um dos editais tinha 580.221 bytes e 40 páginas. Essa contagem não representa vagas. O seletor é uma amostra e pode perder links com outros nomes. Os PDFs são processados individualmente. Uma data publicada apenas em anexo separado exige conferência humana.
+- Conferir termos e regras de acesso antes de habilitar cada fonte. O coletor valida URLs de entrada e saída. O Firecrawl controla os acessos intermediários. A consulta de regras em `robots.txt` foi manual. As demais operadoras das UPAs ainda precisam ser identificadas.
 
 ## Operação e recuperação
 
 1. Ajustar [fontes](../config/sources.yaml) e [perfis](../config/profiles.yaml). Manter as fontes desativadas durante `sources test`. Confirmar cidades, modalidades e canal. Enquanto `accepted_modalities` estiver vazio, a regra mantém oportunidades plausíveis em revisão.
 2. O banco padrão é `data/jobs.sqlite`. Usar `--config DIRETORIO` e `--db CAMINHO` antes do subcomando para testar em outro local. O agendador lê configuração na inicialização. Reiniciar o serviço depois de mudar o YAML.
 3. Usar variáveis de ambiente no host. Para Compose, copiar [deploy/.env.example](../deploy/.env.example) para `deploy/.env` somente se ainda não existir. Manter os valores fora do Git. `HERMES_URL` e `JOBOPS_URL` são endereços base sem os caminhos das APIs. O coletor espera modelo e chave do Hermes, usuário e senha do JobOps e, separadamente, o webhook do Discord. A ausência de um grupo de variáveis mantém aquela etapa pendente. Configurá-las pode liberar trabalho acumulado.
-4. Após as validações, habilitar uma fonte e iniciar `uv run job-searcher serve` ou `docker compose -f deploy/compose.yaml up -d --build`. Usar apenas uma instância do agendador por banco. No Compose, executar comandos operacionais com `docker compose -f deploy/compose.yaml exec collector job-searcher status` para acessar o mesmo volume.
+4. Após as validações, iniciar o [Firecrawl](firecrawl.md), habilitar uma fonte e iniciar `uv run job-searcher serve` ou `docker compose -f deploy/compose.yaml up -d --build`. Usar apenas uma instância do agendador por banco. No Compose, executar comandos operacionais com `docker compose -f deploy/compose.yaml exec collector job-searcher status` para acessar o mesmo volume.
 5. Para um ciclo manual, usar `sources run ID`. Para reavaliar versões correntes, usar `profiles reprocess odontologia`. Ambos podem produzir efeitos externos quando configurados. A alteração de pesos reutiliza a resposta armazenada. Novos termos podem exigir outra chamada ao Hermes.
 
 Exemplos de comandos de operação, substituindo os IDs e motivos por valores conferidos.

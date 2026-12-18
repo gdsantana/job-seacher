@@ -8,9 +8,11 @@ Uma fonte descreve **onde buscar**. Um perfil descreve **o que interessa**. O op
 
 ```mermaid
 flowchart LR
-    S["Sites públicos e anexos"] --> C
+    S["Sites públicos e anexos"] --> F
     P["Fontes e perfis YAML"] --> C
     subgraph VM["VM Docker"]
+        F["Firecrawl · API v2"] -->|"HTML, Markdown ou PDF"| C
+        C -->|"URLs autorizadas"| F
         C["Job Searcher · Python, agenda, fila e OCR local"] <--> Q[("SQLite e arquivos do coletor")]
         C -->|"Importação manual"| J["JobOps"]
         J -->|"Confirmação"| C
@@ -33,7 +35,7 @@ O JobOps continua com a própria busca e agenda via [JobSpy](https://github.com/
 | Decisão | Consequência para a implementação |
 |---|---|
 | Um coletor em Python na VM, com fila SQLite persistente | Coleta e análise avançam separadamente. Manter uma execução de OCR por vez e transações curtas. |
-| Conectores por formato ou plataforma, perfis por configuração | Adicionar uma profissão não exige editar os conectores. Duas instituições podem usar o mesmo conector sem perder a origem. |
+| [Firecrawl como único motor web](architecture/adr/002-firecrawl.md) | CLI e agenda usam a mesma API. Cada fonte define domínios, seletores e espera. A seleção de profissões fica no perfil. |
 | Texto e evidências reutilizáveis | Mudanças de preferência reavaliam o conteúdo salvo. Uma alteração no edital cria histórico. |
 | Hermes interpreta, coletor valida e decide | O modelo não controla URLs, pontuação, importações ou mensagens. Uma dúvida relevante fica disponível para revisão local. |
 | JobOps como painel e CLI para operação | Clonar o JobOps separadamente. Integrar pela API, mantendo os bancos e ciclos de atualização independentes. [Justificativa e limites](architecture/adr/001-coletor-independente.md). |
@@ -46,12 +48,11 @@ config/
   sources.yaml         # sites, intervalos, limites e seletores
   profiles.yaml        # termos, preferências e limiares
 src/
-  discovery/           # agenda, HTTP e detecção de mudanças
-    adapters/          # contrato, registro e implementações
-  extraction/          # HTML, PyMuPDF, Tesseract em português e recortes de texto
+  discovery/           # adaptador Firecrawl, seleção de links e controle de versões
+  extraction/          # Markdown, PDFs por página e OCR local
   domain/              # identidade, validação, pontuação e consolidação
   storage/             # migrações SQLite, fila, decisões e entregas
-  integrations/        # clientes Hermes, JobOps e Discord
+  integrations/        # clientes Firecrawl, Hermes, JobOps e Discord
   cli/                 # execução, diagnóstico, revisão e reconciliação
 tests/
   fixtures/            # listagens por fonte, documentos sintéticos e respostas simuladas
@@ -68,4 +69,4 @@ O agendador e a CLI iniciam o mesmo fluxo. O processador lê a próxima tarefa, 
 - **Piloto completo** com as três instituições das UPAs e evidência de reutilização com outro perfil.
 - **Depois do piloto** avaliar a expansão de fontes. Para classificar vagas nativas, primeiro provar leitura, reconhecimento das importações próprias e prevenção de ciclos.
 
-Ficam fora do MVP o frontend próprio, a candidatura automática, redes sociais, descoberta automática de portais e automação de navegador. Uma página que exija login ou bloqueie a coleta permanece desativada.
+Ficam fora do MVP o frontend próprio, a candidatura automática, redes sociais, descoberta automática de portais na agenda e automação própria de navegador. A renderização JavaScript fica no Firecrawl. Uma página que exija login ou bloqueie a coleta permanece desativada.

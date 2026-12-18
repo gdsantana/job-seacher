@@ -2,19 +2,22 @@
 
 **Handoff técnico · 18 de dezembro de 2026 · Arquitetura proposta para o MVP**
 
+**Decisão de coleta** — O [Firecrawl](docs/architecture/adr/002-firecrawl.md) é o único motor de acesso do Job Searcher aos portais. O [guia operacional](docs/firecrawl.md) descreve a configuração e as provas realizadas.
+
 O objetivo é encontrar vagas de dentista e odontopediatra que aparecem em editais, páginas de hospitais, clínicas e notícias locais. O usuário acompanha as oportunidades no JobOps e recebe alertas prioritários no Discord.
 
 **Primeira entrega verificável** — Uma publicação de prefeitura entra no JobOps com link e prazo. Ao executar a coleta novamente, o painel continua com uma única vaga e o Discord não recebe outro alerta. Começar com uma fonte pública e um edital de teste antes de ampliar a cobertura.
 
 ## 1. Implantação no homelab
 
-O Proxmox já hospeda a VM Docker e o Hermes no CT 106. Adicionar o JobOps e o coletor à VM. O coletor controla a fila, aplica as regras e chama as integrações. O Hermes devolve dados estruturados. Apenas o coletor decide quando importar e notificar.
+O Proxmox já hospeda a VM Docker e o Hermes no CT 106. Adicionar o Firecrawl, o JobOps e o coletor à VM. O coletor controla a fila, aplica as regras e chama as integrações. O Hermes devolve dados estruturados. Apenas o coletor decide quando importar e notificar.
 
 ```mermaid
 flowchart TD
     P["LinkedIn, Indeed e Glassdoor"] --> J
-    L["Prefeituras, hospitais, clínicas e notícias"] --> C
+    L["Prefeituras, hospitais, clínicas e notícias"] --> F
     subgraph VM["Proxmox · VM Docker"]
+        F["Firecrawl"] -->|Conteúdo| C
         C["Coletor e agendador"] --> Q[("SQLite persistente")]
         Q --> W["Processador de tarefas"]
         W --> O["Tesseract local"]
@@ -36,7 +39,8 @@ Os dois caminhos de busca funcionam em paralelo. O JobOps consulta seus portais 
 
 | Componente | Configuração inicial proposta |
 |---|---|
-| Coletor | Python, cliente HTTP, parser HTML, PyMuPDF, Tesseract em português e SQLite no mesmo serviço Docker |
+| Firecrawl | API privada, renderização e acesso a páginas e anexos |
+| Coletor | Python, seleção de links, PyMuPDF, Tesseract em português e SQLite no mesmo serviço Docker |
 | JobOps | Instância auto-hospedada com versão fixada após teste de integração |
 | Hermes | API interna autenticada no CT 106, perfil dedicado à classificação, sem ferramentas de execução |
 | Discord | Webhook do coletor em um canal configurado, com envio desativado durante os testes |
@@ -49,9 +53,9 @@ Cadastrar as fontes em configuração versionada. Registrar identificador, URL d
 
 ```mermaid
 flowchart TD
-    A["Consultar listagem"] --> B{"Conteúdo novo ou alterado?"}
+    A["Consultar listagem e documentos via Firecrawl"] --> B{"Conteúdo novo ou alterado?"}
     B -->|Não| X["Registrar verificação"]
-    B -->|Sim| C["Extrair HTML ou texto por página"]
+    B -->|Sim| C["Processar Markdown ou PDF por página"]
     C --> D{"Texto utilizável?"}
     D -->|Não| E["OCR da página ou imagem"]
     D -->|Sim| F["Pesquisar termos e contexto"]
@@ -66,8 +70,8 @@ flowchart TD
     V -->|Sim| S["Aplicar pontuação e decidir destino"]
 ```
 
-1. **Detectar mudanças.** Usar ETag ou Last-Modified quando disponíveis. Calcular SHA-256 do documento ou do conteúdo relevante da página. Uma URL antiga pode passar a servir um novo edital. Uma mudança na listagem deve levar à inspeção dos anexos.
-2. **Extrair texto.** Ler HTML diretamente. Em PDFs mistos, avaliar cada página. Se houver só cabeçalho ou a tabela estiver em imagem, fazer OCR da região ou página. Guardar número da página e trecho para conferência. Processar uma página por vez e limitar tamanho, tempo e memória.
+1. **Detectar mudanças.** Calcular SHA-256 do arquivo ou do Markdown recebido do Firecrawl. Uma URL antiga pode passar a servir um novo edital. Uma mudança na listagem deve levar à inspeção dos anexos.
+2. **Extrair texto.** Preservar o Markdown da página. Em PDFs mistos, avaliar cada página. Se houver só cabeçalho ou a tabela estiver em imagem, fazer OCR da região ou página. Guardar número da página e trecho para conferência. Processar uma página por vez e limitar tamanho, tempo e memória.
 3. **Selecionar candidatos.** Normalizar acentos, hífens e caixa. Buscar dentista, cirurgião-dentista, odontólogo, odontopediatra e odontopediatria. Usar concurso, contratação, credenciamento e processo seletivo como contexto. Abrir anexos de editais genéricos mesmo que o título não mencione odontologia.
 4. **Classificar.** Enviar ao Hermes trechos com cargo, cabeçalho da tabela, município, remuneração e cronograma, mesmo quando estiverem em páginas diferentes. Pedir um registro por cargo e local. Distinguir abertura, retificação, resultado, convocação e homologação.
 5. **Validar localmente.** Checar tipos, evidências e datas em America/Sao_Paulo. Nunca inventar valores ausentes. Prazo incerto, conflito de informações ou baixa qualidade de OCR exigem revisão. Um resultado de concurso não deve gerar um alerta de vaga aberta.
@@ -181,8 +185,8 @@ Proposta de um repositório para o coletor e sua implantação. O JobOps e o Her
 |---|---|
 | `config/sources.yaml` | Fontes, seletores, intervalos e limites |
 | `config/profiles.yaml` | Cargos, região, modalidades, pesos e limiares |
-| `src/discovery/` | Agendamento, consulta HTTP e detecção de mudanças |
-| `src/extraction/` | HTML, PDF, OCR e seleção de trechos |
+| `src/discovery/` | Seleção de links via Firecrawl e detecção de mudanças |
+| `src/extraction/` | Markdown, PDF, OCR e seleção de trechos |
 | `src/domain/` | Identidade, validação, filtros e decisões |
 | `src/storage/` | Migrações SQLite, fila e histórico |
 | `src/integrations/` | Clientes Hermes, JobOps e Discord |
@@ -195,7 +199,7 @@ Proposta de um repositório para o coletor e sua implantação. O JobOps e o Her
 ```mermaid
 flowchart TD
     A["Validar APIs e importação de teste"] --> B["Definir contrato e fila SQLite"]
-    B --> C["Coletor com adaptador Vila Nova"]
+    B --> C["Firecrawl com fonte Vila Nova"]
     B --> D["Adaptador do Hermes"]
     B --> E["Adaptador do JobOps"]
     C --> F["Extração, OCR e filtros"]
@@ -258,17 +262,13 @@ Não presumir que instituições possuem portais separados: compartilhar adaptad
 
 Cada adaptador implementa `discover(source, checkpoint) -> DiscoveryBatch`, retornando referências normalizadas (URL, identificador externo opcional, título, data, anexos e metadados) e checkpoint opcional. `fetch(reference) -> RawDocument` obtém o conteúdo quando necessário. Paginação, seletores, endpoints públicos e peculiaridades de navegação ficam encapsulados. O pipeline central controla retries, persistência, OCR, filtros e entregas. Falhas de uma fonte não interrompem as demais.
 
-Começar com adaptador HTML configurável; adicionar RSS ou API pública quando disponíveis. Adaptador específico somente quando necessário. Navegador automatizado fica fora do MVP salvo necessidade comprovada e revisão de recursos. Respeitar limites de acesso e termos dos portais; não contornar autenticação ou bloqueios.
+Usar `adapter: firecrawl` para cada fonte configurada. Identificar links por seletores, ajustar a espera para páginas dinâmicas e validar os domínios. Se o motor não conseguir ler uma fonte, registrar a limitação e mantê-la desativada. Respeitar limites de acesso e termos dos portais. Não contornar autenticação ou bloqueios.
 
 ```mermaid
 flowchart TD
-    Y[Cadastro YAML de fontes] --> R[Registro de adaptadores]
-    R --> A[HTML generico]
-    R --> B[RSS ou API publica]
-    R --> C[Adaptadores especificos]
-    A --> N[Documentos normalizados]
-    B --> N
-    C --> N
+    Y[Cadastro YAML de fontes] --> R[Job Searcher]
+    R --> A[Firecrawl]
+    A --> N[Markdown e PDFs originais]
     N --> X[Extracao e OCR uma vez por versao]
     X --> F[Filtros por perfil]
     P[Cadastro YAML de perfis] --> F
@@ -313,13 +313,13 @@ A região e os limiares são valores iniciais ajustáveis. Não descartar vagas 
 
 ### Persistência e organização complementar
 
-Adicionar `src/discovery/adapters/` com interface, registro, adaptador genérico e módulos específicos. Manter fixtures por fonte e testes de paginação, anexos, mudança de layout e ausência de resultados. Adicionar entidades PERFIL e MATCH (chave única vaga + perfil + versão de configuração), separando classificação semântica da decisão por perfil. Uma nova configuração deve permitir reavaliar texto persistido sem baixar ou executar OCR novamente. Importar uma única vaga no JobOps mesmo que corresponda a vários perfis; consolidar alertas e registrar perfis correspondentes.
+Manter a seleção de referências em `src/discovery/` e as chamadas de coleta em `src/integrations/firecrawl.py`. Manter fixtures por fonte e testes de paginação, anexos, mudança de layout e ausência de resultados. Adicionar entidades PERFIL e MATCH (chave única vaga + perfil + versão de configuração), separando classificação semântica da decisão por perfil. Uma nova configuração deve permitir reavaliar texto persistido sem baixar ou executar OCR novamente. Importar uma única vaga no JobOps mesmo que corresponda a vários perfis; consolidar alertas e registrar perfis correspondentes.
 
 ### Aceite adicional e sequência de entrega
 
 1. Validar importação JobOps e comunicação Hermes antes de ampliar fontes.
-2. Implementar registro de adaptadores, configuração YAML e testes sintéticos.
-3. Validar URL real do Vila Nova e implementar o primeiro conector; demonstrar coleta até dashboard.
+2. Validar o adaptador Firecrawl, a configuração YAML e os testes sintéticos.
+3. Validar URL real do Vila Nova e configurar os seletores para demonstrar a coleta até o painel.
 4. Cadastrar as outras duas instituições quando informadas e testar individualmente.
 5. Demonstrar inclusão de um segundo perfil sem alterar código, sem repetir OCR e sem duplicar vaga.
 6. Demonstrar que uma fonte desativada não é consultada e que uma fonte com erro não bloqueia as outras.

@@ -1,8 +1,12 @@
-# Contratos entre Job Searcher, Hermes, JobOps e Discord
+# Contratos entre Job Searcher, Firecrawl, Hermes, JobOps e Discord
 
 [Índice](../README.md) · [Plano de validação](planos/01-contratos.md) · [Falhas e reconciliação](persistencia.md)
 
 Os endpoints abaixo têm referência pública. Autenticação efetiva, formatos aceitos, versões e comportamento no homelab precisam de teste. Os exemplos internos orientam os adaptadores.
+
+## Firecrawl — coleta de fontes públicas
+
+O [cliente](../src/integrations/firecrawl.py) envia `POST /v2/scrape` à instância configurada. A listagem pede HTML completo. O detalhe pede Markdown com `parsers: []` para preservar PDFs em Base64. O adaptador confere status, URL final e formato, decodifica o PDF e entrega os bytes para o controle de versões. A configuração e os limites estão no [guia de operação](firecrawl.md). A amostra Gupy usa também `/v2/map` e `/v2/search`.
 
 ## Hermes — interpretar evidências
 

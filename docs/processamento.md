@@ -4,9 +4,9 @@
 
 ## 1. Extrair uma vez por versão
 
-1. Ler o conteúdo principal do HTML e preservar a URL de origem. Abrir anexos de editais genéricos mesmo sem menção à profissão no título.
+1. Pedir ao Firecrawl o Markdown da página ou os bytes do PDF e preservar a URL de origem. Abrir anexos de editais genéricos mesmo sem menção à profissão no título.
 2. Em PDF, usar PyMuPDF página a página. Avaliar a parte que contém os dados. Um cabeçalho legível pode esconder uma tabela digitalizada. Usar Tesseract em português na região ou página necessária e nas imagens avulsas.
-3. Salvar o texto original útil, método e página a partir de 1. Para HTML usar trecho e referência de seção, com página nula. Preservar a ligação ao documento e à versão. Limitar bytes, páginas, tempo e memória. Leitura incompleta ou ilegível segue para revisão com o motivo.
+3. Salvar o texto original útil, método e página a partir de 1. Para páginas web, registrar o Markdown com método `firecrawl` e página lógica 0. A leitura de HTML bruto continua disponível para versões antigas já enfileiradas. Preservar a ligação ao documento e à versão. Limitar bytes, páginas, tempo e memória. Leitura incompleta ou ilegível segue para revisão com o motivo.
 4. Gerar uma representação de busca sem variação de caixa, acento ou hífen. Preservar o original para evidência. Aplicar os termos dos perfis ativos e procurar contexto como concurso, contratação, credenciamento e processo seletivo. Sem indício em leitura confiável, arquivar com motivo e manter texto para novos perfis.
 
 ## 2. Separar os cargos e validar a abertura

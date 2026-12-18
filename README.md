@@ -1,12 +1,12 @@
 # Job Searcher
 
-Encontrar oportunidades em editais e páginas de recrutamento, reunir as vagas no JobOps e avisar pelo Discord quando valer a pena agir. O Hermes interpreta os trechos selecionados. O coletor decide o que importar e quando avisar.
+**O Firecrawl é o único motor de coleta web do Job Searcher.** O Job Searcher escolhe as fontes e os links, organiza evidências, aplica os perfis e evita duplicatas. O Hermes interpreta os trechos selecionados. O JobOps recebe as vagas aprovadas e o Discord recebe os avisos prioritários.
 
 **MVP em implementação.** O coletor já roda localmente. A prova com edital fictício usou Tesseract e JobOps reais, com Hermes e Discord simulados. As fontes reais estão desativadas. Comece pelo [registro de retomada](docs/retomada.md) para ver os testes, as pendências e o próximo passo. O [handoff original](handoff-vagas-odontologia-v2.md) continua como referência de escopo, com prioridade para a seção 7.
 
 ## Executar localmente
 
-Para testar somente a coleta de vagas de dentista na região de Porto Alegre, siga a [prova de conceito com Firecrawl](docs/firecrawl.md). O resultado fica em `data/firecrawl-poa.json`. A execução é independente do JobOps, do Hermes e do Discord.
+Para consultar os portais, [inicie o Firecrawl](docs/firecrawl.md). O guia inclui as amostras em JSON da Gupy e do Sesc, independentes do JobOps, do Hermes e do Discord. Os testes unitários e a validação do YAML funcionam sem o serviço.
 
 Na raiz do repositório, com Python 3.12 ou superior e uv, execute os comandos abaixo. O OCR local requer o executável Tesseract com o idioma português. A imagem Docker já inclui os dois.
 
@@ -18,12 +18,13 @@ uv run job-searcher status
 uv run pytest -q
 ```
 
-Para consultar apenas a listagem pública da prefeitura, use `uv run job-searcher sources test prefeitura_poa`. Esse comando não altera o banco nem publica vagas. Veja [operação e recuperação](docs/retomada.md) antes de habilitar integrações.
+Com o Firecrawl disponível, teste as listagens com `uv run job-searcher sources test prefeitura_poa` e `uv run job-searcher sources test sesc_rs`. Esses comandos não alteram o banco nem publicam vagas. Veja [operação e recuperação](docs/retomada.md) antes de habilitar integrações.
 
 ## Onde procurar
 
 | Pergunta | Documento |
 |---|---|
+| Como iniciar o motor de coleta e migrar uma fonte? | [Firecrawl e operação local](docs/firecrawl.md) |
 | Quem faz o quê e onde fica o código? | [Arquitetura e escopo](docs/arquitetura.md) |
 | Por que manter o coletor separado do JobOps? | [Decisão sobre a fronteira entre os serviços](docs/architecture/adr/001-coletor-independente.md) |
 | Como cadastrar um site ou procurar outra profissão? | [Fontes, conectores e perfis](docs/fontes-e-perfis.md) |
@@ -37,7 +38,7 @@ A sequência abaixo acompanha o aceite completo de cada plano. Há partes implem
 
 - [ ] **01 · [Validar JobOps e Hermes](docs/planos/01-contratos.md)** — confirmar os contratos com dados fictícios e fixar a versão do JobOps.
 - [x] **02 · [Montar a base do coletor](docs/planos/02-base.md)** — carregar configuração, persistir trabalho e recuperar tarefas interrompidas.
-- [ ] **03 · [Descobrir documentos](docs/planos/03-descoberta.md)** — testar o conector HTML e identificar o acesso público do Vila Nova.
+- [ ] **03 · [Descobrir documentos](docs/planos/03-descoberta.md)** — validar as fontes via Firecrawl e identificar o acesso público do Vila Nova.
 - [ ] **04 · [Extrair e classificar](docs/planos/04-classificacao.md)** — demonstrar a decisão por cargo, com evidências, sem efeitos externos de publicação.
 - [ ] **05 · [Importar e revisar](docs/planos/05-jobops.md)** — conferir a vaga no painel e reconciliar resultados incertos.
 - [ ] **06 · [Notificar e testar a retomada](docs/planos/06-alertas.md)** — executar o mesmo edital duas vezes e provar a entrega única no cenário controlado.

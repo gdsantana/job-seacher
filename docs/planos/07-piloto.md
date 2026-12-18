@@ -6,8 +6,8 @@
 
 ## Marco A — MVP funcional com uma fonte
 
-- [ ] **7.1** Preparar `deploy/` na VM Docker. Fixar as versões testadas, usar permissões reduzidas, volumes independentes, rede interna para APIs e segredos pelo ambiente. Manter a agenda do JobOps separada. Validar persistência com reinício e restauração em ambiente isolado.
-- [ ] **7.2** Configurar limites de download, páginas, tempo, memória e retenção de temporários. Começar com um OCR simultâneo. Os valores do handoff são estimativas para teste — 2 vCPUs, 2 GB de RAM e 10 GB de disco para o coletor, 2 vCPUs e 2–4 GB de RAM para o JobOps, com inferência externa.
+- [ ] **7.1** Preparar `deploy/` na VM Docker. Iniciar o [Firecrawl](../firecrawl.md) antes do coletor e validar isolamento de saída, incluindo redirecionamentos e subrecursos do navegador. Fixar as versões testadas, usar permissões reduzidas, volumes independentes, rede interna para APIs e segredos pelo ambiente. Manter a agenda do JobOps separada. Validar persistência com reinício e restauração em ambiente isolado.
+- [ ] **7.2** Configurar limites de download, páginas, tempo, memória e retenção de temporários. Medir cada contêiner do Firecrawl e simular indisponibilidade da API. Começar com um OCR simultâneo. Os valores do handoff são estimativas para teste — 2 vCPUs, 2 GB de RAM e 10 GB de disco para o coletor, 2 vCPUs e 2–4 GB de RAM para o JobOps, com inferência externa.
 - [ ] **7.3** Testar a configuração real do Hospital Vila Nova, conferir manualmente referências e anexos e habilitar só essa fonte. Começar com um ciclo manual e depois acompanhar a agenda. Conferir a extração e a decisão com o original.
 - [ ] **7.4** Confirmar com o usuário os municípios, modalidades, limiares e canal. Liberar avisos somente com perfil completo, webhook configurado e confirmação do JobOps. Verificar que o gateway do Hermes não repete a publicação.
 - [ ] **7.5** Conferir uma oportunidade elegível no painel, validar o aviso prioritário no canal autorizado e repetir o ciclo. Se não houver vaga aberta, registrar a cobertura observada e manter pendente a demonstração real correspondente. Não anunciar vaga fictícia como real.

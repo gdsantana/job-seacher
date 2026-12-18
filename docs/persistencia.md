@@ -8,8 +8,8 @@ O SQLite é privado do coletor e reside em volume persistente. Abaixo estão as 
 
 | Pergunta | Dados a preservar | Regra de repetição |
 |---|---|---|
-| Já consultei este endereço? | Fonte, documento, URL canônica, origem, links de anexos, última consulta, HTTP, ETag e Last-Modified | Documento por fonte e URL canônica. Preservar parâmetros que alterem o conteúdo. |
-| Já li esta publicação? | Versão, SHA-256 dos bytes do arquivo ou do HTML relevante, texto por página, método, data e caminho temporário | Único por documento e hash. Se o hash se repetir, reaproveitar extração. |
+| Já consultei este endereço? | Fonte, documento, URL canônica, origem, links de anexos, última consulta e status da página | Documento por fonte e URL canônica. Preservar parâmetros que alterem o conteúdo. |
+| Já li esta publicação? | Versão, SHA-256 dos bytes do PDF ou do Markdown devolvido pelo Firecrawl, texto por página, método, data e caminho temporário | Único por documento e hash. Se o hash se repetir, reaproveitar extração. |
 | É a mesma vaga? | Instituição, edital, código do cargo, especialidade, município/UF, histórico de prazos e evidências | Identidade de negócio independente da URL e do perfil. Uma versão pode originar muitas vagas. |
 | Já publiquei este evento? | Vaga, canal, evento, estado, tentativas, referência remota e motivo | Único por `(vaga, canal, evento)`. Para a abertura, uma importação no JobOps e no máximo um alerta confirmado no Discord. |
 
@@ -28,7 +28,7 @@ O SQLite é privado do coletor e reside em volume persistente. Abaixo estão as 
 
 ## Agenda, fila e entrega
 
-1. Consultar com ETag ou Last-Modified quando disponíveis. Em `304` com versão local íntegra, registrar verificação. Em `200` comparar o hash. Revalidar anexos conhecidos mesmo quando a página pai retornar `304`.
+1. Consultar via Firecrawl e comparar o SHA-256 por documento. Reconsultar os anexos conhecidos mesmo se a listagem estiver igual. As colunas antigas de ETag e Last-Modified permanecem por compatibilidade e ficam nulas após uma nova leitura. O primeiro Markdown pode criar uma nova versão de uma página antes armazenada como HTML.
 2. Persistir em transação curta o resultado de uma etapa com a tarefa seguinte ou a intenção de entrega. Impedir tarefas ativas duplicadas para a mesma etapa e entrada. Uma tarefa guarda etapa, alvo, estado, tentativas, próxima execução, titular e vencimento da reserva e último erro sanitizado.
 3. Reservar uma tarefa elegível de forma atômica. Fazer HTTP, OCR e análise fora da transação. Renovar a reserva de trabalho longo e só aceitar conclusão do titular vigente. Reservas vencidas de processamento local podem voltar à fila.
 4. Antes do envio externo, persistir `em_envio`. Ao confirmar JobOps, gravar o vínculo remoto e criar a entrega Discord elegível na mesma transação. Se a reserva vencer durante o envio, tratar como incerta. Não repetir um POST apenas porque o processo reiniciou.

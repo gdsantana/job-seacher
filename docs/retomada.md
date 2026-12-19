@@ -6,7 +6,7 @@ O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para lo
 
 O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A suíte Python passou em 106 testes com um teste de OCR ignorado no host.
 
-O [dashboard](dashboard.md) está na fase 9.1. A prévia React usa quatro registros fixos e não exige o coletor. Começar pelo [marco 9.2](planos/09-dashboard.md#92--consolidar-o-acervo-para-leitura) para ligar o acervo ao contrato de consulta. A ativação de fontes e integrações segue separada.
+O [dashboard](dashboard.md) consulta o SQLite por uma API local em processo separado. A amostra é explícita e independente do banco. A integração local foi validada com três vagas sintéticas em SQLite temporário, incluindo reinício dos serviços, atualização externa, recuperação de rede, teclado, foco, larguras de 320, 390 e 844 px e fuso de Tóquio. Faltam leitor de tela, rotação física e implantação privada em 9.5. A ativação de fontes e integrações segue separada.
 
 ## Coleta web em 18/12/2026
 
@@ -32,7 +32,9 @@ As decisões vigentes são `archive`, `review`, `keep` e `notify`. Ao atualizar 
 | 05 e 06 · `2ada0f6`, `3ade119`, `3630c5b` | Entregas, revisão, reconciliação, agenda, CLI e testes de falhas. Repetição com SQLite reaberto entre os ciclos. Webhook real desligado. |
 | 07 · `3e0052b` | Imagem do coletor construída, Compose validado e prova Docker realizada localmente. Sem implantação na VM ou piloto real. |
 | 08 | Expansão após o piloto. |
-| 09 | Prévia estática validada. Contrato de leitura documentado. API, ligação ao React e implantação pendentes. |
+| 09 | API e integração local validadas. Faltam leitor de tela, rotação física e implantação privada. |
+
+A validação atual passou com 114 testes Python e um ignorado por falta de Tesseract, além de Ruff, testes e build do frontend.
 
 ## Como repetir a validação
 

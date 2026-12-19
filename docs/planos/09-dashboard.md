@@ -14,23 +14,22 @@ Este trabalho pode avançar com a amostra local enquanto o piloto de coleta est�
 
 ## 9.2 · Consolidar o acervo para leitura
 
-- [ ] Mapear os resultados das fontes para o contrato de oportunidade. Documentar o tratamento de anúncios sem número de edital. Uma amostra JSON não deve entrar no banco automaticamente.
-- [ ] Definir a projeção em Python sobre as oportunidades, revisões e versões existentes. Preservar a origem de cada registro e a associação com múltiplos perfis. Calcular a situação atual pelo relógio do servidor.
-- [ ] Testar perfis sobrepostos, dois cargos no mesmo edital, ausência de prazo, retificação, encerramento e virada do dia em Porto Alegre.
+A projeção lê somente vagas estruturadas persistidas pelo fluxo de análise existente. Anúncios sem número de edital e IDs avulsos das provas de coleta ainda não têm suporte automático nem ingestão de arquivo. Uma amostra JSON não entra no banco automaticamente.
 
-**Aceite** — duas leituras idênticas produzem o mesmo conjunto de IDs. Consultar não cria tarefa, altera revisão ou envia mensagem.
+- [x] Definir a projeção das oportunidades, revisões e versões existentes, com origem, perfis e situação calculada pelo relógio do servidor.
+- [x] Testar perfis sobrepostos, dois cargos no mesmo edital, ausência de prazo, retificação, encerramento e virada do dia em Porto Alegre.
+- [x] Conferir IDs estáveis e consulta sem criação de tarefas, alteração de revisão ou envio de mensagens.
 
 ## 9.3 · Disponibilizar a API Python
 
-- [ ] Implementar `GET /api/v1/jobs` em processo de consulta, com conexão SQLite somente leitura, seleção explícita de campos e montagem do contrato. Usar banco temporário nos testes.
-- [ ] Testar resposta normal, lista vazia, banco ausente, filtros de privacidade e resposta sem segredos. Conferir que o endpoint funciona com coleta e webhook desligados.
-
-**Aceite** — validar o [exemplo de resposta](../dashboard.md#contrato-proposto-da-api-python) e cobrir indisponibilidade com HTTP 503. Nenhum processo web inicia outro agendador.
+- [x] Implementar `GET /api/v1/jobs` em processo separado, com SQLite somente leitura e seleção explícita de campos.
+- [x] Testar resposta normal, lista vazia, banco ausente com HTTP 503, privacidade e funcionamento com coleta e webhook desligados.
 
 ## 9.4 · Conectar o React
 
-- [ ] Substituir a amostra na entrada da aplicação por um cliente que valide a resposta. Reservar a amostra a um modo de demonstração explícito. Exibir a hora da consulta, carregamento, acervo vazio e erros recuperáveis.
-- [ ] Testar integração com dados controlados, navegação por teclado, leitor de tela, rotação do celular e detalhes de uma vaga após alteração do filtro.
+- [x] Consultar a API com validação da resposta e reservar a amostra para `?demo=1`. Exibir consulta, carregamento, lista vazia e erros recuperáveis.
+- [x] Validar integração controlada, filtros, teclado e foco, recuperação de rede, larguras de 320, 390 e 844 px e fuso de Tóquio. Confirmar persistência após reinício e atualização externa do banco.
+- [ ] Validar com leitor de tela e rotação física do celular.
 
 **Aceite** — as contagens coincidem com as oportunidades da API. Erros não aparecem como zero vagas. Links abrem a publicação original e prazos não mudam com o fuso do dispositivo.
 

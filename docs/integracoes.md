@@ -4,9 +4,9 @@
 
 Os endpoints abaixo têm referência pública. Autenticação efetiva, formatos aceitos, versões e comportamento no homelab precisam de teste. Os exemplos internos orientam os adaptadores.
 
-## Dashboard — consulta planejada
+## Dashboard — consulta local
 
-O [contrato do dashboard](dashboard.md#contrato-proposto-da-api-python) descreve `GET /api/v1/jobs`. A consulta será privada e somente leitura. A prévia atual usa uma amostra estática.
+O [contrato do dashboard](dashboard.md#contrato-da-api-python) descreve `GET /api/v1/jobs`, disponível localmente em modo de leitura. A amostra estática é explícita. A publicação privada ainda precisa de validação.
 
 ## Firecrawl — coleta de fontes públicas
 

@@ -2,11 +2,19 @@
 
 [Índice](../README.md) · [Decisão de arquitetura](architecture/adr/003-dashboard-react.md) · [Plano de entrega](planos/09-dashboard.md)
 
-A tela permite comparar vagas, consultar o prazo e abrir a publicação original. A primeira versão é uma **prévia local** com quatro registros públicos de 18/12/2026. Ela não atualiza os anúncios, consulta o SQLite ou envia alertas. A situação reflete aquela amostra.
+A tela permite comparar vagas, consultar o prazo e abrir a publicação original. Por padrão, consulta o SQLite existente pela API local. A amostra de quatro registros de 18/12/2026 é separada do banco e só aparece com `?demo=1`.
 
-## Executar a prévia
+## Executar localmente
 
-Na raiz, com Node.js 24 ou superior e npm, execute os comandos a seguir. O projeto foi verificado com Node.js 26.
+Na raiz, com Python 3.12+, uv, Node.js 24+ e npm, instale as dependências. Se ainda não houver banco, crie explicitamente o schema vazio. Este comando não importa a amostra. Para usar um banco existente, omita `init-db`.
+
+```sh
+uv sync --frozen
+uv run job-searcher init-db
+uv run job-searcher api
+```
+
+Em outro terminal:
 
 ```sh
 cd frontend
@@ -16,7 +24,7 @@ npm run build
 npm run dev -- --host 127.0.0.1
 ```
 
-Abra a URL exibida pelo Vite. Para testar o build estático, use `npm run preview -- --host 127.0.0.1` depois do build. A prévia funciona sem credenciais, backend ou contêineres.
+Abra a URL exibida pelo Vite. O proxy encaminha `/api/` para `127.0.0.1:8000`. A API roda separada do agendador e não exige Firecrawl, Hermes ou credenciais. O banco padrão é `data/jobs.sqlite`. Para outro caminho, passe `--db CAMINHO` antes do subcomando em ambos os comandos Python. Os dados persistem no arquivo SQLite entre reinícios. Um banco vazio retorna lista vazia. Banco ausente ou indisponível retorna erro 503, sem criar arquivo automaticamente. Para ver a amostra, acrescente `?demo=1` à URL. Para conferir o build, execute `npm run preview -- --host 127.0.0.1` com a API ativa.
 
 ## Fluxo da tela
 
@@ -24,7 +32,7 @@ Abra a URL exibida pelo Vite. Para testar o build estático, use `npm run previe
 2. Buscar por cargo, instituição ou cidade, ignorando caixa e acentos. Todos os termos precisam aparecer no registro. Combinar com uma fonte específica e selecionar uma situação.
 3. Selecionar uma oportunidade. No computador o detalhe fica à direita. No celular a tela dedicada inclui retorno à lista com os filtros preservados. O detalhe mostra local, modalidade, contrato, remuneração, prazo e observação.
 4. Abrir a publicação em nova aba. Se o endereço não for HTTP(S) válido ou contiver credenciais, desabilitar a navegação. O botão de voltar e os filtros devem funcionar pelo teclado.
-5. Se não houver correspondências, oferecer a limpeza dos filtros. Diferenciar lista vazia de erro de carregamento e indisponibilidade da API quando a conexão for implementada.
+5. Se não houver correspondências, oferecer a limpeza dos filtros. Diferenciar lista vazia de erro de carregamento e indisponibilidade da API na consulta.
 
 ### Como interpretar a amostra
 
@@ -34,13 +42,13 @@ Abra a URL exibida pelo Vite. Para testar o build estático, use `npm run previe
 | A conferir | 3 | Duas vagas da Gupy têm prazos divergentes. O anúncio administrativo do Sesc não informou o prazo na coleta e foi incluído para testar o portal. |
 | Encerradas | 1 | O cronograma do concurso 871 da Prefeitura indicou encerramento em 23/06/2026. |
 
-A amostra contém dados reduzidos das provas de coleta. A tela não depende dos arquivos ignorados em `data/`. O código do backend ainda precisa normalizar as fontes antes de servir o acervo real.
+A amostra contém dados reduzidos das provas de coleta. A tela não depende dos arquivos ignorados em `data/`. A amostra não representa o conteúdo do banco.
 
 ## Organização do frontend
 
 | Caminho em `frontend/` | Responsabilidade |
 |---|---|
-| `src/main.tsx` | Carregar a fonte local, CSS do Radix Themes, estilos da aplicação e o componente `Theme`. Injetar dados na tela. |
+| `src/main.tsx` | Carregar a API ou amostra explícita, CSS do Radix Themes, estilos da aplicação e o componente `Theme`. Injetar dados na tela. |
 | `src/Dashboard.tsx` | Exibir lista, contagens, filtros, detalhe e mensagem de resultado vazio. |
 | `src/jobs.ts` | Definir o modelo de leitura, a busca e os formatos de URL e prazo. |
 | `src/sample.ts` | Dados fixos da prévia. Nunca usar como substituição silenciosa de uma falha de rede. |
@@ -49,9 +57,9 @@ A amostra contém dados reduzidos das provas de coleta. A tela não depende dos 
 
 Usar os componentes de [Radix Themes](https://www.radix-ui.com/themes/docs/overview/getting-started) para campos, seleção, avisos e ações. A seleção é indicada por cor, posição e estado acessível. A situação sempre inclui texto. Em telas de até 760 px, priorizar uma tarefa por vez.
 
-## Contrato proposto da API Python
+## Contrato da API Python
 
-**Pendente de implementação.** O navegador consultará `GET /api/v1/jobs` na mesma origem. Começar com um único conjunto pequeno de registros para busca e detalhe locais. Não criar uma segunda base no frontend. Se o volume exigir paginação, mover busca e contagens para o servidor no mesmo marco.
+O navegador consulta `GET /api/v1/jobs` na mesma origem. Busca e contagens são locais. A API retorna o conjunto completo. Paginação ainda não foi implementada.
 
 Exemplo de resposta `200 application/json` com dados fictícios.
 
@@ -72,7 +80,7 @@ Exemplo de resposta `200 application/json` com dados fictícios.
       "salary_brl": null,
       "modality": "Presencial",
       "contract": null,
-      "note": "Edital 42/2026, cargo A1. Jornada de 20 horas por semana."
+      "note": "Inscrições abertas."
     }
   ]
 }
@@ -80,11 +88,11 @@ Exemplo de resposta `200 application/json` com dados fictícios.
 
 - O Python produz uma linha por `jobs.id` estável, representado como texto. Usar a URL original validada e o nome da fonte. Associações a múltiplos perfis, evidências e versões não multiplicam linhas. Preservar cargos diferentes publicados no mesmo PDF.
 - `as_of` indica o instante da consulta com fuso. Não representa a data da última coleta. `deadline` aceita data civil inclusiva ou instante ISO 8601 com fuso. Interpretar prazos em `America/Sao_Paulo`. Valores ausentes usam `null`, incluindo remuneração, modalidade e contrato. O salário é um número em reais.
-- O backend resolve `status` no momento da consulta, independentemente do estado dos alertas. Prazo contraditório, ausência de data, versão substituída sem análise e revisão pendente resultam em `review`. Encerramento comprovado ou prazo vencido resulta em `closed`. Uma abertura vigente, confirmada e elegível resulta em `open`. Excluir registros descartados pelo operador, resultados, convocações e cargos sem relação com os perfis. Uma oportunidade previamente aceita cujo prazo venceu continua visível como encerrada.
-- O primeiro recorte inclui somente vagas estruturadas e identificadas. Uma referência de PDF, um erro de OCR ou uma tarefa pendente de análise não contam como vaga. Não deduzir situação apenas da decisão de retenção nem da presença do link na listagem.
-- `note` contém uma observação curta, sem HTML e sanitizada pelo servidor. Projetar explicitamente os campos públicos. Não expor dados de candidatos, páginas brutas, segredos, comandos do agente ou detalhes da fila.
+- O backend resolve `status` no momento da consulta, independentemente do estado dos alertas. Prazo contraditório, versão substituída sem análise ou revisão pendente resultam em `review`, com prioridade sobre encerramento. Sem esses impedimentos, inscrição explicitamente encerrada ou prazo vencido de vaga aceita resulta em `closed`. Ausência de prazo ou decisão de revisão resulta em `review`. Uma abertura aceita com prazo vigente resulta em `open`. O arquivamento manual exclui a vaga da consulta. Uma vaga aceita e reprocessada com inscrições encerradas pode permanecer visível como `closed`. Tipos de publicação fora do recorte são excluídos.
+- O primeiro recorte inclui somente vagas estruturadas e identificadas persistidas pelo fluxo de análise existente. Anúncios sem número de edital e IDs avulsos das provas de coleta ainda não têm suporte automático nem ingestão de arquivo. Uma referência de PDF, um erro de OCR ou uma tarefa pendente de análise não contam como vaga. Não deduzir situação apenas da decisão de retenção nem da presença do link na listagem.
+- `note` contém uma observação curta gerada pelo servidor. Projetar explicitamente os campos públicos. Não expor dados de candidatos, páginas brutas, segredos, comandos do agente ou detalhes da fila.
 - Ordenar por prazo confirmado mais próximo entre as abertas, depois por registros a conferir e encerrados, com desempate por ID. Lista vazia retorna `200` com `jobs: []`. Banco indisponível retorna `503` com código de erro estável e diagnóstico privado. A interface deve permitir tentar novamente.
 
 ## Implantação prevista
 
-O Python abrirá a base existente para consulta em modo somente leitura, separado do processo agendador. O navegador acessará arquivos estáticos de `frontend/dist/` e o caminho `/api/` por um proxy privado. Não publicar SQLite, Firecrawl ou credenciais no bundle. Validar autenticação e o limite de acesso da rede antes de disponibilizar o painel no homelab.
+O Python abre a base existente em modo somente leitura, separado do processo agendador. O navegador acessará arquivos estáticos de `frontend/dist/` e o caminho `/api/` por um proxy privado. Não publicar SQLite, Firecrawl ou credenciais no bundle. Validar autenticação e o limite de acesso da rede antes de disponibilizar o painel no homelab.

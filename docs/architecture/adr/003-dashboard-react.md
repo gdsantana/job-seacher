@@ -10,7 +10,7 @@ O Python controla a identidade e a situação de cada oportunidade, as regras de
 
 ## Entrega incremental
 
-A prévia usa uma amostra pública e datada. A próxima entrega adiciona um endpoint de consulta no backend e substitui a amostra no ponto de entrada do React. A indisponibilidade do endpoint precisa ficar visível. Não carregar a amostra automaticamente quando uma consulta real falhar.
+O endpoint de consulta e o cliente React estão implementados localmente. A amostra pública e datada aparece apenas em `?demo=1`. A indisponibilidade do endpoint precisa ficar visível. Não carregar a amostra automaticamente quando uma consulta real falhar.
 
 Em produção, servir o build estático e encaminhar `/api/` ao Python pela mesma origem privada. A separação dos projetos permite publicar a interface sem instalar Node na imagem do coletor. Definir controle de acesso no proxy antes de liberar o endereço fora da máquina local.
 

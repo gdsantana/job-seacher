@@ -15,8 +15,8 @@ flowchart LR
         C -->|"URLs autorizadas"| F
         C["Job Searcher · Python, agenda, fila e OCR local"] <--> Q[("SQLite e arquivos do coletor")]
     end
-    Q -.->|"Leitura planejada"| API["API Python"]
-    API -.->|"GET /api/v1/jobs"| UI["Dashboard React e Radix Themes"]
+    Q -->|"Leitura local"| API["API Python"]
+    API -->|"GET /api/v1/jobs"| UI["Dashboard React e Radix Themes"]
     subgraph CT["CT 106"]
         H["Hermes · classificador isolado"]
     end
@@ -25,7 +25,7 @@ flowchart LR
     C -->|"Abertura prioritária"| D["Canal no Discord"]
 ```
 
-As linhas pontilhadas representam a integração planejada. A [prévia do dashboard](dashboard.md) usa dados estáticos.
+O [dashboard](dashboard.md) consulta a API local de leitura. A implantação na rede privada permanece planejada.
 
 O backend mantém as oportunidades no SQLite. Cada perfil pode gerar uma avaliação da mesma vaga. O coletor consolida as decisões antes de agendar um único aviso por abertura.
 
@@ -38,7 +38,7 @@ O backend mantém as oportunidades no SQLite. Cada perfil pode gerar uma avalia�
 | Texto e evidências reutilizáveis | Mudanças de preferência reavaliam o conteúdo salvo. Uma alteração no edital cria histórico. |
 | Hermes interpreta, coletor valida e decide | O modelo não controla URLs, pontuação ou mensagens. Uma dúvida relevante fica disponível para revisão local. |
 | [Acervo local e avisos diretos](architecture/adr/001-oportunidades-locais.md) | O webhook é opcional. Falhas do canal não bloqueiam o registro local. |
-| [Dashboard React separado](architecture/adr/003-dashboard-react.md) | O frontend lê dados de uma API privada. A classificação, as gravações e o envio ficam sob controle do Python. |
+| [Dashboard React separado](architecture/adr/003-dashboard-react.md) | O frontend lê dados de uma API local. A classificação, as gravações e o envio ficam sob controle do Python. |
 | Apenas o coletor envia avisos pelo webhook | O alerta aparece no canal configurado no Discord. Conversar com o Hermes sobre o acervo ou sincronizar a memória do bot exigiria outra integração. |
 
 ## Estrutura proposta para o repositório

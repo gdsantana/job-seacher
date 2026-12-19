@@ -23,8 +23,8 @@ flowchart TD
         O -->|Texto| W
         W -->|Grava resultado| Q
     end
-    Q -.->|Consulta planejada| API["API Python"]
-    API -.-> UI["Dashboard React e Radix Themes"]
+    Q -->|Consulta local| API["API Python"]
+    API --> UI["Dashboard React e Radix Themes"]
     subgraph CT["Proxmox · LXC 106"]
         H["Hermes Agent"]
     end
@@ -33,7 +33,7 @@ flowchart TD
     W -->|Alerta prioritário| D["Discord"]
 ```
 
-O [dashboard](docs/dashboard.md) é um projeto React independente. A prévia usa uma amostra local. A integração com a API Python está planejada nas linhas pontilhadas.
+O [dashboard](docs/dashboard.md) é um projeto React independente. A interface consulta a API Python local. A amostra é acessada explicitamente com `?demo=1`, e a implantação privada permanece pendente.
 
 O backend é o único responsável por gravar no SQLite. A agenda é definida por fonte e a classificação por perfil. Uma publicação pode interessar a vários perfis e ainda gerar um só alerta.
 

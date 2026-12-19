@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge, Button, Callout, Select, TextField } from '@radix-ui/themes'
 import {
   ArrowLeftIcon,
@@ -71,7 +71,7 @@ function Details({ job }: { job: Job }) {
   )
 }
 
-export function Dashboard({ jobs }: { jobs: Job[] }) {
+export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs: Job[]; asOf?: string; demo: boolean; loading: boolean; error: string; refresh: () => void }) {
   const [query, setQuery] = useState('')
   const [source, setSource] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -81,7 +81,16 @@ export function Dashboard({ jobs }: { jobs: Job[] }) {
   const forStatus = (status: Filter) =>
     results.filter((job) => status === 'all' || job.status === status)
   const visible = forStatus(filter)
-  const current = visible.find((job) => job.id === selected) ?? visible[0]
+  const selectedVisible = visible.find((job) => job.id === selected)
+  const current = selectedVisible ?? visible[0]
+  const readingVisible = reading && !!selectedVisible
+
+  useEffect(() => {
+    if (reading && !selectedVisible) {
+      setReading(false)
+      requestAnimationFrame(() => document.getElementById('opportunities')?.focus())
+    }
+  }, [reading, selectedVisible])
 
   function showDetails(id: string) {
     setSelected(id)
@@ -102,110 +111,121 @@ export function Dashboard({ jobs }: { jobs: Job[] }) {
             Job Searcher
           </div>
           <span className="sample">
-            <CalendarIcon /> Amostra de 18/12/2026
+            <CalendarIcon /> {demo ? 'Amostra de 18/12/2026' : asOf ? `Consulta: ${new Date(asOf).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}` : 'Consulta de vagas'}
           </span>
         </div>
       </header>
-      <main className={reading ? 'wrap reading' : 'wrap'}>
-        <div className="intro">
-          <h1>Oportunidades</h1>
-          <div className="filters">
-            <TextField.Root
-              size="3"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              type="search"
-              aria-label="Buscar vagas"
-              placeholder="Cargo, empresa ou cidade"
-            >
-              <TextField.Slot>
-                <MagnifyingGlassIcon width="18" height="18" />
-              </TextField.Slot>
-            </TextField.Root>
-            <Select.Root
-              size="3"
-              value={source || 'all'}
-              onValueChange={(value) => setSource(value === 'all' ? '' : value)}
-            >
-              <Select.Trigger aria-label="Filtrar por fonte" variant="surface">
-                <MixerHorizontalIcon /> {source || 'Todas as fontes'}
-              </Select.Trigger>
-              <Select.Content position="popper">
-                <Select.Item value="all">Todas as fontes</Select.Item>
-                {[...new Set(jobs.map((job) => job.source))].map((name) => (
-                  <Select.Item key={name} value={name}>
-                    {name}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </Select.Root>
-          </div>
+      <main className={readingVisible ? 'wrap reading' : 'wrap'}>
+        <div className="refresh" aria-live="polite">
+          {!demo && !error && <Button variant="soft" onClick={refresh} disabled={loading}>Atualizar</Button>}
+          {loading && <span role="status">Carregando vagas…</span>}
+          {error && <span role="alert">{error} <Button variant="soft" onClick={refresh}>Tentar novamente</Button></span>}
         </div>
-        <div className="statuses" role="group" aria-label="Situação da vaga">
-          {(Object.keys(statuses) as Filter[]).map((key) => (
-            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-              {statuses[key]} <span>{forStatus(key).length}</span>
-            </button>
-          ))}
-        </div>
-        {current ? (
-          <div className="workspace">
-            <section className="list" aria-label="Vagas encontradas">
-              {visible.map((job) => (
-                <button
-                  key={job.id}
-                  aria-pressed={job === current}
-                  onClick={() => showDetails(job.id)}
+        {asOf && (
+          <>
+            <div className="intro">
+              <h1 id="opportunities" tabIndex={-1}>Oportunidades</h1>
+              <div className="filters">
+                <TextField.Root
+                  size="3"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  type="search"
+                  aria-label="Buscar vagas"
+                  placeholder="Cargo, empresa ou cidade"
                 >
-                  <span className="item">
-                    <strong>{job.role}</strong>
-                    <span>{job.employer}</span>
-                    <span className="meta">
-                      <SewingPinIcon />
-                      {job.city}
-                      <span className="dot" />
-                      {job.source}
-                    </span>
-                  </span>
-                  <Badge color={colors[job.status]} radius="full">
-                    {labels[job.status]}
-                  </Badge>
-                  <ChevronRightIcon className="chevron" />
+                  <TextField.Slot>
+                    <MagnifyingGlassIcon width="18" height="18" />
+                  </TextField.Slot>
+                </TextField.Root>
+                <Select.Root
+                  size="3"
+                  value={source || 'all'}
+                  onValueChange={(value) => setSource(value === 'all' ? '' : value)}
+                >
+                  <Select.Trigger aria-label="Filtrar por fonte" variant="surface">
+                    <MixerHorizontalIcon /> {source || 'Todas as fontes'}
+                  </Select.Trigger>
+                  <Select.Content position="popper">
+                    <Select.Item value="all">Todas as fontes</Select.Item>
+                    {[...new Set(jobs.map((job) => job.source))].map((name) => (
+                      <Select.Item key={name} value={name}>
+                        {name}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </div>
+            </div>
+            <div className="statuses" role="group" aria-label="Situação da vaga">
+              {(Object.keys(statuses) as Filter[]).map((key) => (
+                <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {statuses[key]} <span>{forStatus(key).length}</span>
                 </button>
               ))}
-            </section>
-            <article aria-live="polite">
-              <button
-                id="back"
-                onClick={() => {
-                  setReading(false)
-                  requestAnimationFrame(() =>
-                    document.querySelector<HTMLButtonElement>('.list [aria-pressed=true]')?.focus(),
-                  )
-                }}
-              >
-                <ArrowLeftIcon />
-                Voltar à lista
-              </button>
-              <Details job={current} />
-            </article>
-          </div>
-        ) : (
-          <section className="empty" role="status">
-            <ClockIcon width="26" height="26" />
-            <h2>Nenhuma vaga encontrada</h2>
-            <p>Experimente outra situação, fonte ou busca.</p>
-            <Button
-              variant="soft"
-              onClick={() => {
-                setFilter('all')
-                setSource('')
-                setQuery('')
-              }}
-            >
-              Limpar filtros
-            </Button>
-          </section>
+            </div>
+            {current ? (
+              <div className="workspace">
+                <section className="list" aria-label="Vagas encontradas">
+                  {visible.map((job) => (
+                    <button
+                      key={job.id}
+                      aria-pressed={job === current}
+                      onClick={() => showDetails(job.id)}
+                    >
+                      <span className="item">
+                        <strong>{job.role}</strong>
+                        <span>{job.employer}</span>
+                        <span className="meta">
+                          <SewingPinIcon />
+                          {job.city}
+                          <span className="dot" />
+                          {job.source}
+                        </span>
+                      </span>
+                      <Badge color={colors[job.status]} radius="full">
+                        {labels[job.status]}
+                      </Badge>
+                      <ChevronRightIcon className="chevron" />
+                    </button>
+                  ))}
+                </section>
+                <article aria-live="polite">
+                  <button
+                    id="back"
+                    onClick={() => {
+                      setReading(false)
+                      requestAnimationFrame(() =>
+                        document.querySelector<HTMLButtonElement>('.list [aria-pressed=true]')?.focus(),
+                      )
+                    }}
+                  >
+                    <ArrowLeftIcon />
+                    Voltar à lista
+                  </button>
+                  <Details job={current} />
+                </article>
+              </div>
+            ) : (
+              <section className="empty" role="status">
+                <ClockIcon width="26" height="26" />
+                <h2>{jobs.length ? 'Nenhuma vaga encontrada' : 'Acervo vazio'}</h2>
+                <p>{jobs.length ? 'Experimente outra situação, fonte ou busca.' : 'Não há vagas no acervo.'}</p>
+                {jobs.length > 0 && (
+                <Button
+                  variant="soft"
+                  onClick={() => {
+                    setFilter('all')
+                    setSource('')
+                    setQuery('')
+                  }}
+                >
+                  Limpar filtros
+                </Button>
+                )}
+              </section>
+            )}
+          </>
         )}
       </main>
     </>

@@ -89,3 +89,6 @@ article .rt-Button { width: 100%; margin-top: 20px; font-size: 14px }
   .statuses button { font-size: 12px }
   .statuses span { display: none }
 }
+.refresh { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 16px; font-size: 14px }
+.refresh:empty { display: none }
+.refresh [role=alert] { color: var(--red-11) }

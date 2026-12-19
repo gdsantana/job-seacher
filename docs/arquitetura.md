@@ -61,7 +61,7 @@ deploy/                # Docker Compose, volumes e exemplo de ambiente sem valor
 docs/                  # especificação, decisões e planos
 ```
 
-O agendador e a CLI iniciam o mesmo fluxo. O processador lê a próxima tarefa, usa o módulo da etapa e grava o resultado e o próximo trabalho juntos. O domínio recebe dados e o instante de avaliação como entrada, de modo que os testes de datas e pontuação dispensam rede e relógio real. Os clientes externos traduzem formatos e erros de protocolo.
+O agendador e a CLI usam os mesmos coletores. No fluxo documental, o processador lê a próxima tarefa, usa o módulo da etapa e grava o resultado e o próximo trabalho juntos. A coleta estruturada normaliza e importa diretamente os resultados, conforme o [guia de ingestão](ingestao.md). O domínio recebe dados e o instante de avaliação como entrada, de modo que os testes de datas e pontuação dispensam rede e relógio real. Os clientes externos traduzem formatos e erros de protocolo.
 
 ## Limites da primeira entrega
 

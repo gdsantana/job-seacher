@@ -4,11 +4,19 @@ O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para lo
 
 ## Estado em 19/12/2026
 
-O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A validação atual passou em 146 testes Python, com um ignorado pela ausência do Tesseract. Ruff e `npm test` passaram.
+O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A validação final passou em 170 testes Python, com um ignorado pela ausência do Tesseract. Ruff e `npm test` passaram.
 
-A fase 1 da ingestão offline já importa relatórios locais para o SQLite sem ativar fontes ou alertas. Os comandos e limites estão no [guia do dashboard](dashboard.md).
+A ingestão offline e a coleta estruturada estão descritas no [guia de ingestão](ingestao.md). As fontes permanecem desativadas e as integrações reais Hermes e Discord não foram testadas.
 
 O [dashboard](dashboard.md) consulta o SQLite por uma API local em processo separado. A amostra é explícita e independente do banco. A integração local foi validada com três vagas sintéticas em SQLite temporário, incluindo reinício dos serviços, atualização externa, recuperação de rede, teclado, foco, larguras de 320, 390 e 844 px e fuso de Tóquio. Faltam leitor de tela, rotação física e implantação privada em 9.5. A ativação de fontes e integrações segue separada.
+
+## Validação de ingestão com Firecrawl local
+
+As fases 2 e 3 foram exercitadas com Firecrawl local e SQLite temporário isolado por ciclo, sem alterar o YAML distribuído. A Gupy retornou duas vagas de Dentista, Protesista e Avaliador, ambas a conferir. O Sesc com perfil de odontologia retornou zero. Com filtro temporário `auxiliar administrativo i`, retornou uma vaga a conferir. A Prefeitura, com o par de PDFs 044 e 048 do CP 871, retornou uma oportunidade encerrada.
+
+A reabertura preservou os resultados e respeitou o intervalo, sem criar fila. O Firecrawl foi parado após o teste e nenhuma mensagem foi enviada. Hermes e Discord reais não foram testados.
+
+A fase 4 foi testada de ponta a ponta com respostas simuladas de Firecrawl, Hermes e Discord, sem serviços externos. Dois enfileiramentos do mesmo ID resultaram em um despacho simulado. Consulte o [guia de ingestão](ingestao.md) para reproduzir o procedimento com configuração separada.
 
 ## Coleta web em 18/12/2026
 
@@ -16,7 +24,7 @@ O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na C
 
 - Prefeitura — 23 referências a PDF na listagem. O edital 044/2026, verificado à parte, manteve o SHA-256 original e as 30 páginas.
 - Sesc — 16 referências no estado e oito em Porto Alegre. A CLI em Docker confirmou a comunicação com a API. Em dois ciclos da vaga 39761 com SQLite temporário, houve um documento, uma versão e uma extração. A validação terminou antes da classificação, sem integrações de saída.
-- A [amostra Gupy](firecrawl.md) continua independente da agenda. A repetição de uma vaga até o aviso no Discord é coberta por testes simulados. O piloto com integrações reais continua pendente.
+- A [amostra Gupy](firecrawl.md) continua disponível separadamente. A coleta estruturada Gupy também integra a agenda quando a fonte é ativada. A repetição de uma vaga até o aviso no Discord é coberta por testes simulados. O piloto com integrações reais continua pendente.
 - Na validação da migração, 108 testes passaram no host. O teste de OCR foi pulado pela ausência do Tesseract local. Na imagem Docker sem rede, a leitura da página 4 do PDF sintético confirmou o código A1, a jornada de 20h e a especialidade Odontopediatria.
 
 ## Ponto de retomada em 19/12/2026

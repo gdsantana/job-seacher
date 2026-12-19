@@ -4,6 +4,8 @@
 
 **Decisão de coleta** — O [Firecrawl](docs/architecture/adr/002-firecrawl.md) é o único motor de acesso do Job Searcher aos portais. O [guia operacional](docs/firecrawl.md) descreve a configuração e as provas realizadas.
 
+Este documento registra o escopo original. Para o estado implementado e a operação atual, consulte o [guia de ingestão](docs/ingestao.md) e a [retomada](docs/retomada.md).
+
 O objetivo é encontrar vagas de dentista e odontopediatra que aparecem em editais, páginas de hospitais, clínicas e notícias locais. O usuário acompanha as oportunidades no acervo local e recebe alertas prioritários no Discord.
 
 **Primeira entrega verificável** — Uma publicação de prefeitura entra no acervo local com link e prazo. Ao executar a coleta novamente, o acervo continua com uma única vaga e o Discord não recebe outro alerta. Começar com uma fonte pública e um edital de teste antes de ampliar a cobertura.

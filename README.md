@@ -12,7 +12,7 @@ O [dashboard React](docs/dashboard.md) consulta o SQLite existente por uma API l
 
 ## Executar o backend localmente
 
-Para consultar os portais, [inicie o Firecrawl](docs/firecrawl.md). O guia inclui as amostras em JSON da Gupy e do Sesc, independentes do Hermes e do Discord. Os testes unitários e a validação do YAML funcionam sem o serviço.
+Para consultar os portais, siga o [guia de ingestão e recomendações](docs/ingestao.md) e [inicie o Firecrawl](docs/firecrawl.md). O guia inclui as amostras em JSON da Gupy e do Sesc, independentes do Hermes e do Discord. Os testes unitários e a validação do YAML funcionam sem o serviço.
 
 Na raiz do repositório, com Python 3.12 ou superior e uv, execute os comandos abaixo. O OCR local requer o executável Tesseract com o idioma português. A imagem Docker já inclui os dois.
 

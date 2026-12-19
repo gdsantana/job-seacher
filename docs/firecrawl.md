@@ -43,7 +43,7 @@ Os testes de fonte mostram referências da listagem e dispensam Hermes e Discord
 
 ## Amostras locais em JSON
 
-Os dois comandos de amostra usam o mesmo cliente Firecrawl e gravam apenas arquivos em `data/`. Não abrem o banco do MVP nem publicam vagas. Os arquivos locais ignorados podem ser importados separadamente pela [ingestão offline](dashboard.md#importar-relatórios-locais), sem nova conexão ao Firecrawl.
+Os dois comandos de amostra usam o mesmo cliente Firecrawl e gravam apenas arquivos em `data/`. A coleta estruturada também usa esses coletores na agenda, conforme o [guia de ingestão](ingestao.md). Não abrem o banco do MVP nem publicam vagas. Os arquivos locais ignorados podem ser importados separadamente pela [ingestão offline](dashboard.md#importar-relatórios-locais), sem nova conexão ao Firecrawl.
 
 ### Dentistas na Gupy
 

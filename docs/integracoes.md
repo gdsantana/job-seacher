@@ -10,7 +10,7 @@ O [contrato do dashboard](dashboard.md#contrato-da-api-python) descreve `GET /ap
 
 ## Firecrawl — coleta de fontes públicas
 
-O [cliente](../src/integrations/firecrawl.py) envia `POST /v2/scrape` à instância configurada. A listagem pede HTML completo. O detalhe pede Markdown com `parsers: []` para preservar PDFs em Base64. O adaptador confere status, URL final e formato, decodifica o PDF e entrega os bytes para o controle de versões. A configuração e os limites estão no [guia de operação](firecrawl.md). A amostra Gupy usa também `/v2/map` e `/v2/search`.
+O [cliente](../src/integrations/firecrawl.py) envia `POST /v2/scrape` à instância configurada. A listagem pede HTML completo. O detalhe pede Markdown com `parsers: []` para preservar PDFs em Base64. O adaptador confere status, URL final e formato, decodifica o PDF e entrega os bytes para o controle de versões. A configuração e os limites estão no [guia de operação](firecrawl.md). A coleta estruturada da Gupy usa também `/v2/map` e `/v2/search`. Os limites e a operação estão no [guia de ingestão](ingestao.md).
 
 ## Hermes — interpretar evidências
 
@@ -45,6 +45,8 @@ O coletor chama `POST /v1/chat/completions` no CT 106 com autenticação Bearer,
 ```
 
 **Validação.** Conferir término completo, JSON, tipos, datas e evidências antes de aceitar. Uma resposta truncada, um trecho inexistente ou uma lista vazia em conflito com evidências fortes abre revisão. A URL, a versão, o método de leitura, a pontuação e o destino vêm do coletor. Uma falha de transporte do Hermes mantém a análise pendente.
+
+A consulta opcional `recommend` usa o mesmo serviço para ordenar candidatos locais e pode enfileirar alertas elegíveis quando explicitamente solicitado. Os campos enviados e as condições estão no [guia de ingestão](ingestao.md).
 
 ## Discord — avisar uma vez por abertura prioritária
 

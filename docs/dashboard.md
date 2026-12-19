@@ -28,7 +28,7 @@ Abra a URL exibida pelo Vite. O proxy encaminha `/api/` para `127.0.0.1:8000`. A
 
 ## Importar relatórios locais
 
-A fase 1 importa relatórios JSON já coletados, sem acesso à rede ou envio de alertas. Os arquivos abaixo são locais, ignorados pelo Git e não são distribuídos com o projeto. O comando cria ou atualiza o banco indicado.
+A ingestão offline importa relatórios JSON já coletados, sem acesso à rede ou envio de alertas. A [coleta estruturada](ingestao.md) é uma alternativa separada. Os arquivos abaixo são locais, ignorados pelo Git e não são distribuídos com o projeto. O comando cria ou atualiza o banco indicado.
 
 ```sh
 uv run job-searcher --db data/validacao-ingestao.sqlite ingest --file data/firecrawl-poa.json --file data/sesc-poa.json --file data/vaga-poa-cp-871.json

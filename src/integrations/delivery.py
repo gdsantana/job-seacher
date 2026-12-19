@@ -1,5 +1,6 @@
 """Durable outbound deliveries and explicit reconciliation."""
 
+import hashlib
 import json
 import os
 
@@ -7,6 +8,14 @@ import integrations
 from domain.config import active_profiles, profile_version
 from domain.decision import is_open
 from storage import complete, enqueue, fail, mark_sending, reconcile, transaction
+
+
+def approved_snapshot(data):
+    job = json.loads(data)
+    for field in ("history", "collected_at", "last_seen_at"):
+        job.pop(field, None)
+    encoded = json.dumps(job, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _job(db, job_id):
@@ -25,13 +34,20 @@ def _open_reviews(db, job_id):
     )
 
 
-def schedule(db, job_id, now):
+def schedule(db, job_id, now, *, approved_data=None, approved_profiles=None):
     """Queue one Discord alert per eligible opening."""
     with transaction(db):
         job = _job(db, job_id)
         if _open_reviews(db, job_id):
             raise ValueError("Vaga possui revisão aberta")
-        if job.get("decision") != "notify" or not is_open(job, now):
+        if (
+            job.get("decision") != "notify"
+            and not (
+                approved_data is not None
+                and job.get("ingest_origin") in ("offline", "firecrawl")
+                and job.get("decision") == "keep"
+            )
+        ) or not is_open(job, now):
             return
         db.execute(
             "INSERT INTO deliveries(job_id,channel,event,state) VALUES(?,'discord','opening','pending') ON CONFLICT(job_id,channel,event) DO NOTHING",
@@ -42,13 +58,27 @@ def schedule(db, job_id, now):
             (job_id,),
         ).fetchone()
         if delivery:
+            before = db.total_changes
             enqueue(
                 db,
                 "deliver",
                 str(delivery["id"]),
-                {"source_id": job["source_id"], "delivery_id": delivery["id"]},
+                {
+                    "source_id": job["source_id"],
+                    "delivery_id": delivery["id"],
+                    **(
+                        {
+                            "approved_hash": approved_snapshot(approved_data),
+                            "approved_profiles": approved_profiles,
+                        }
+                        if approved_data is not None
+                        else {}
+                    ),
+                },
                 now,
             )
+            return db.total_changes > before
+        return False
 
 
 def dispatch(db, task, clock, profiles=None):
@@ -77,12 +107,23 @@ def dispatch(db, task, clock, profiles=None):
                 AND current.version_id=d.current_version_id) LIMIT 1""",
             (delivery["job_id"],),
         ).fetchone()
+        if profiles is None and "approved_hash" in payload:
+            complete(db, task, now)
+            db.execute(
+                "UPDATE deliveries SET state='review',reason='Perfis indisponíveis' WHERE id=?",
+                (delivery["id"],),
+            )
+            return
         if profiles is not None:
             versions = {
                 p["id"]: profile_version(p)
                 for p in active_profiles(profiles, job["source_id"])
             }
-            if versions != job.get("profile_versions"):
+            if versions != (
+                payload.get("approved_profiles")
+                if "approved_hash" in payload
+                else job.get("profile_versions")
+            ):
                 complete(db, task, now)
                 db.execute(
                     "UPDATE deliveries SET reason='Perfil alterado, reprocessar' WHERE id=?",
@@ -106,9 +147,29 @@ def dispatch(db, task, clock, profiles=None):
             )
             return
         valid = (
-            job.get("decision") == "notify"
+            (
+                job.get("decision") == "notify"
+                or (
+                    "approved_hash" in payload
+                    and job.get("ingest_origin") in ("offline", "firecrawl")
+                    and job.get("decision") == "keep"
+                )
+            )
             and is_open(job, now)
             and not _open_reviews(db, delivery["job_id"])
+            and (
+                "approved_hash" not in payload
+                or (
+                    approved_snapshot(
+                        db.execute(
+                            "SELECT data FROM jobs WHERE id=?", (delivery["job_id"],)
+                        ).fetchone()["data"]
+                    )
+                    == payload["approved_hash"]
+                    and job.get("registration_open") is not False
+                    and not job.get("deadline_conflict")
+                )
+            )
         )
         current = db.execute(
             "SELECT state FROM deliveries WHERE id=?", (delivery["id"],)

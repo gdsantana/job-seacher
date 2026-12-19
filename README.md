@@ -4,7 +4,11 @@
 
 **MVP em implementação.** O coletor já roda localmente. A prova com edital fictício usa SQLite e simula o Hermes e o Discord. As fontes reais estão desativadas. Comece pelo [registro de retomada](docs/retomada.md) para ver os testes, as pendências e o próximo passo. O [handoff original](handoff-vagas-odontologia-v2.md) continua como referência de escopo, com prioridade para a seção 7.
 
-## Executar localmente
+## Dashboard de consulta
+
+A [prévia React com Radix Themes](docs/dashboard.md) usa quatro registros de 18/12/2026. Ela roda separada do Python, sem acessar o SQLite. Para abrir, execute `cd frontend`, `npm ci` e `npm run dev` e acesse a URL local indicada. A conexão com dados reais está no [plano 09](docs/planos/09-dashboard.md).
+
+## Executar o backend localmente
 
 Para consultar os portais, [inicie o Firecrawl](docs/firecrawl.md). O guia inclui as amostras em JSON da Gupy e do Sesc, independentes do Hermes e do Discord. Os testes unitários e a validação do YAML funcionam sem o serviço.
 
@@ -44,6 +48,7 @@ A sequência abaixo acompanha o aceite completo de cada plano. Há partes implem
 - [ ] **06 · [Notificar e testar a retomada](docs/planos/06-alertas.md)** — executar o mesmo edital duas vezes e provar a entrega única no cenário controlado.
 - [ ] **07 · [Operar o MVP e o piloto](docs/planos/07-piloto.md)** — validar uma fonte real, um segundo perfil e depois as três instituições.
 - [ ] **08 · [Ampliar a cobertura](docs/planos/08-expansao.md)** — após o piloto, avaliar cada portal do Sistema S e entidades associadas.
+- [ ] **09 · [Dashboard React](docs/planos/09-dashboard.md)** — prévia disponível. Consolidar o acervo, expor uma API Python de leitura, conectar o frontend e validar a rede privada.
 
 **Primeiro teste de ponta a ponta.** Uma prefeitura fictícia publica o edital 42/2026. Duas coletas devem resultar em uma vaga com prazo e link no SQLite, uma classificação e um alerta prioritário no destino de teste. O [exemplo completo](docs/processamento.md) fixa a data do teste para que o resultado seja reproduzível.
 

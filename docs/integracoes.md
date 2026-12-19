@@ -4,6 +4,10 @@
 
 Os endpoints abaixo têm referência pública. Autenticação efetiva, formatos aceitos, versões e comportamento no homelab precisam de teste. Os exemplos internos orientam os adaptadores.
 
+## Dashboard — consulta planejada
+
+O [contrato do dashboard](dashboard.md#contrato-proposto-da-api-python) descreve `GET /api/v1/jobs`. A consulta será privada e somente leitura. A prévia atual usa uma amostra estática.
+
 ## Firecrawl — coleta de fontes públicas
 
 O [cliente](../src/integrations/firecrawl.py) envia `POST /v2/scrape` à instância configurada. A listagem pede HTML completo. O detalhe pede Markdown com `parsers: []` para preservar PDFs em Base64. O adaptador confere status, URL final e formato, decodifica o PDF e entrega os bytes para o controle de versões. A configuração e os limites estão no [guia de operação](firecrawl.md). A amostra Gupy usa também `/v2/map` e `/v2/search`.

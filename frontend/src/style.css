@@ -1,0 +1,91 @@
+body { margin: 0 }
+.radix-themes {
+  --default-font-family: 'Inter Variable', sans-serif;
+  --cursor-button: pointer;
+  --cursor-link: pointer;
+  color: #202239;
+  background: #f7f8fb;
+}
+.wrap { max-width: 1120px; margin: auto; padding-inline: 32px }
+header { background: white; border-bottom: 1px solid var(--gray-5) }
+.bar, .intro, .detail-top, dl div { display: flex; align-items: center; justify-content: space-between; gap: 14px }
+.brand, .brand span, .sample, .filters, .location, .meta, .statuses, .statuses button, #back {
+  display: flex; align-items: center; gap: 8px;
+}
+.bar { height: 72px }
+.brand { font-size: 18px; font-weight: 700; letter-spacing: -.65px; gap: 10px }
+.brand span { background: var(--accent-10); color: white; border-radius: 10px; width: 34px; height: 34px; justify-content: center }
+.sample, .location, .detail-top, .meta, dt { color: var(--gray-11); font-size: 14px }
+.intro { margin: 44px 0 24px }
+h1, h2, p, dd { margin: 0 }
+h1 { font-size: clamp(28px, 3vw, 36px); letter-spacing: -.045em; line-height: 1.2 }
+.filters .rt-TextFieldRoot { width: 300px }
+.filters .rt-SelectTrigger { min-width: 172px; justify-content: space-between }
+.filters .rt-TextFieldRoot, .filters .rt-SelectTrigger { font-size: 14px; background: white }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--accent-8); outline-offset: -3px }
+.statuses { gap: 28px; border-bottom: 1px solid var(--gray-6) }
+.statuses button { font-size: 14px; font-weight: 550; color: var(--gray-11); padding: 12px 0; border-bottom: 2px solid transparent; margin-bottom: -1px }
+.statuses button[aria-pressed=true] { color: var(--accent-11); border-color: currentColor }
+.statuses span { font-size: 12px; padding: 1px 7px; border-radius: 6px; background: var(--gray-4) }
+.statuses button[aria-pressed=true] span { background: var(--accent-4) }
+.workspace { display: grid; grid-template-columns: 1.14fr 1fr; align-items: start; gap: 24px; margin: 24px 0 48px }
+.list, article { background: white; border: 1px solid var(--gray-5); border-radius: 14px; overflow: hidden }
+.list button { width: 100%; display: flex; align-items: center; gap: 16px; text-align: left; padding: 23px 21px }
+.list button + button { border-top: 1px solid var(--gray-5) }
+.list button:hover { background: var(--gray-2) }
+.list button[aria-pressed=true] { background: var(--accent-2); box-shadow: inset 4px 0 var(--accent-9) }
+.item { flex: 1; font-size: 14px; min-width: 0; color: var(--gray-12); display: grid; gap: 4px; overflow-wrap: anywhere }
+.item strong { font-size: 17px; letter-spacing: -.025em; font-weight: 620 }
+[aria-pressed=true] strong, [aria-pressed=true] .chevron, .statuses button:hover { color: var(--accent-11) }
+.chevron { color: var(--gray-9); flex: none }
+.meta { gap: 5px; font-size: 12px; margin-top: 6px; flex-wrap: wrap }
+.dot { border-radius: 50%; width: 3px; height: 3px; background: var(--gray-9); margin: 0 3px }
+article { padding: 26px 28px; position: sticky; top: 20px }
+h2 { font-size: 25px; line-height: 1.25; letter-spacing: -.04em; margin: 20px 0 4px }
+.employer { font-size: 16px; font-weight: 500 }
+.location { margin-top: 6px; gap: 4px }
+dl { margin: 22px 0 18px; border-block: 1px solid var(--gray-5); padding: 12px 0 }
+dl div { padding: 5px 0 }
+dd { font-size: 14px; font-weight: 550; text-align: right }
+article .rt-Button { width: 100%; margin-top: 20px; font-size: 14px }
+#back { display: none }
+.empty { text-align: center; padding: 80px 10px; color: var(--gray-11) }
+.empty h2 { color: var(--gray-12); margin: 12px 0 8px }
+.empty p { margin-bottom: 20px }
+@media (max-width: 920px) {
+  .wrap { padding-inline: 18px }
+  .intro { align-items: stretch; flex-direction: column; margin: 28px 0 12px }
+  .filters .rt-TextFieldRoot { width: auto; flex: 1 }
+  .workspace { gap: 12px }
+  .list button { gap: 8px; padding: 18px 16px }
+  article { padding: 20px }
+}
+@media (max-width: 760px) {
+  .workspace { display: block; margin-top: 16px }
+  .sample { font-size: 12px }
+  .brand { font-size: 16px; gap: 6px }
+  .bar { height: 60px; gap: 4px }
+  .statuses { gap: 0; justify-content: space-between }
+  .statuses button { font-size: 13px; gap: 4px }
+  .statuses span { padding: 0 4px; font-size: 11px }
+  .list button[aria-pressed=true] { background: white; box-shadow: none }
+  .list button[aria-pressed=true] strong { color: var(--gray-12) }
+  main:not(.reading) article, .reading .intro, .reading .statuses, .reading .list { display: none }
+  #back { display: flex; padding: 6px 0; margin-bottom: 18px; color: var(--accent-11); font-size: 14px }
+}
+@media (max-width: 520px) {
+  .filters { flex-direction: column; align-items: stretch }
+  .filters .rt-TextFieldRoot { flex: auto }
+  .filters .rt-SelectTrigger { justify-content: flex-start }
+  .filters .rt-SelectTrigger svg:last-child { margin-left: auto }
+  .list button { display: grid; grid-template-columns: 1fr auto }
+  .list .chevron { grid-area: 1 / 2 / 3; align-self: center }
+  .list .rt-Badge { justify-self: start }
+  .sample svg { display: none }
+}
+@media (max-width: 380px) {
+  .wrap { padding-inline: 12px }
+  .statuses button { font-size: 12px }
+  .statuses span { display: none }
+}

@@ -1,6 +1,6 @@
 # Descoberta de vagas em odontologia
 
-**Handoff técnico · 18 de dezembro de 2026 · Arquitetura proposta para o MVP**
+**Handoff técnico · 19 de dezembro de 2026 · Arquitetura proposta para o MVP**
 
 **Decisão de coleta** — O [Firecrawl](docs/architecture/adr/002-firecrawl.md) é o único motor de acesso do Job Searcher aos portais. O [guia operacional](docs/firecrawl.md) descreve a configuração e as provas realizadas.
 
@@ -14,7 +14,6 @@ O Proxmox já hospeda a VM Docker e o Hermes no CT 106. Adicionar o Firecrawl e 
 
 ```mermaid
 flowchart TD
-    P["LinkedIn, Indeed e Glassdoor"] --> J
     L["Prefeituras, hospitais, clínicas e notícias"] --> F
     subgraph VM["Proxmox · VM Docker"]
         F["Firecrawl"] -->|Conteúdo| C
@@ -24,6 +23,8 @@ flowchart TD
         O -->|Texto| W
         W -->|Grava resultado| Q
     end
+    Q -.->|Consulta planejada| API["API Python"]
+    API -.-> UI["Dashboard React e Radix Themes"]
     subgraph CT["Proxmox · LXC 106"]
         H["Hermes Agent"]
     end
@@ -31,6 +32,8 @@ flowchart TD
     H -->|Classificação| W
     W -->|Alerta prioritário| D["Discord"]
 ```
+
+O [dashboard](docs/dashboard.md) é um projeto React independente. A prévia usa uma amostra local. A integração com a API Python está planejada nas linhas pontilhadas.
 
 O backend é o único responsável por gravar no SQLite. A agenda é definida por fonte e a classificação por perfil. Uma publicação pode interessar a vários perfis e ainda gerar um só alerta.
 
@@ -174,6 +177,7 @@ Proposta de um repositório para o coletor e sua implantação. O Firecrawl e o 
 |---|---|
 | `config/sources.yaml` | Fontes, seletores, intervalos e limites |
 | `config/profiles.yaml` | Cargos, região, modalidades, pesos e limiares |
+| `frontend/` | Dashboard React, TypeScript e Radix Themes |
 | `src/discovery/` | Seleção de links via Firecrawl e detecção de mudanças |
 | `src/extraction/` | Markdown, PDF, OCR e seleção de trechos |
 | `src/domain/` | Identidade, validação, filtros e decisões |
@@ -226,7 +230,7 @@ Os endpoints estão documentados pelos projetos. A integração no homelab, o di
 
 ## 7. Decisão final do MVP — fontes e perfis independentes
 
-Esta seção prevalece sobre sugestões anteriores conflitantes. O coletor aceita várias profissões. Odontologia é o primeiro perfil. A consulta das oportunidades usa os registros do SQLite por meio do backend. Configuração versionada em YAML, com validação no startup e comandos CLI para listar, testar e executar fontes. Segredos ficam em variáveis de ambiente.
+Esta seção prevalece sobre sugestões anteriores conflitantes. O coletor aceita várias profissões. Odontologia é o primeiro perfil. O [plano do dashboard](docs/planos/09-dashboard.md) define a consulta do acervo pelo React com Radix Themes, via API Python de leitura. Configuração versionada em YAML, com validação no startup e comandos CLI para listar, testar e executar fontes. Segredos ficam em variáveis de ambiente.
 
 ### Backlog de fontes
 

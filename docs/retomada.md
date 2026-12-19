@@ -2,6 +2,12 @@
 
 O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para localizar os marcos locais e `git status --short` para conferir trabalho pendente. Não há publicação automática dos commits.
 
+## Estado em 19/12/2026
+
+O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A suíte Python passou em 106 testes com um teste de OCR ignorado no host.
+
+O [dashboard](dashboard.md) está na fase 9.1. A prévia React usa quatro registros fixos e não exige o coletor. Começar pelo [marco 9.2](planos/09-dashboard.md#92--consolidar-o-acervo-para-leitura) para ligar o acervo ao contrato de consulta. A ativação de fontes e integrações segue separada.
+
 ## Coleta web em 18/12/2026
 
 O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na CLI e na agenda. Iniciar o serviço antes de testar fontes. As dez fontes cadastradas permanecem desativadas. O próximo passo de infraestrutura é conferir o isolamento e medir os recursos do Firecrawl na VM.
@@ -13,7 +19,7 @@ O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na C
 
 ## Ponto de retomada em 19/12/2026
 
-**Começar pelo plano 01 no ambiente de teste.** Confirmar o perfil do Hermes no CT 106 sem ferramentas de execução, navegação, acesso a arquivos ou sessão do Discord. Testar rejeição sem chave e resposta autenticada apenas com os trechos sintéticos. Não há credenciais, configuração de acesso ou confirmação desse isolamento neste repositório. Não enviar páginas reais ao agente enquanto a validação estiver pendente.
+**No backend, começar pelo plano 01 no ambiente de teste.** Confirmar o perfil do Hermes no CT 106 sem ferramentas de execução, navegação, acesso a arquivos ou sessão do Discord. Testar rejeição sem chave e resposta autenticada apenas com os trechos sintéticos. Não há credenciais, configuração de acesso ou confirmação desse isolamento neste repositório. Não enviar páginas reais ao agente enquanto a validação estiver pendente.
 
 As decisões vigentes são `archive`, `review`, `keep` e `notify`. Ao atualizar um perfil personalizado, use `keep_threshold` como limiar de retenção. Reprocesse as versões salvas com os alertas desligados e confira os resultados antes de configurar o webhook. Só entregas do canal Discord são elegíveis. O histórico armazenado é preservado.
 
@@ -26,6 +32,7 @@ As decisões vigentes são `archive`, `review`, `keep` e `notify`. Ao atualizar 
 | 05 e 06 · `2ada0f6`, `3ade119`, `3630c5b` | Entregas, revisão, reconciliação, agenda, CLI e testes de falhas. Repetição com SQLite reaberto entre os ciclos. Webhook real desligado. |
 | 07 · `3e0052b` | Imagem do coletor construída, Compose validado e prova Docker realizada localmente. Sem implantação na VM ou piloto real. |
 | 08 | Expansão após o piloto. |
+| 09 | Prévia estática validada. Contrato de leitura documentado. API, ligação ao React e implantação pendentes. |
 
 ## Como repetir a validação
 

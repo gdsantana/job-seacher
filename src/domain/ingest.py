@@ -9,6 +9,14 @@ from domain.decision import _deadline, _norm, is_open, job_identity
 from storage import transaction
 
 
+def matches_profile(item: dict, profile: dict) -> bool:
+    text = _norm(item["role"] + " " + (item.get("specialty") or ""))
+    terms = profile.get("keywords", []) + profile.get("priority_keywords", [])
+    return any(_norm(term) in text for term in terms if term) and not any(
+        _norm(term) in text for term in profile.get("excluded_terms", []) if term
+    )
+
+
 def ingest(
     db,
     items: list[dict],
@@ -23,7 +31,6 @@ def ingest(
     with transaction(db):
         for item in items:
             source = item["source_id"]
-            role = item["role"]
             timestamp = datetime.fromisoformat(item["collected_at"])
             if timestamp.tzinfo is None:
                 raise ValueError("collected_at requires timezone")
@@ -38,21 +45,6 @@ def ingest(
                 for k in ("role", "employer", "city", "state", "source_url")
             ):
                 raise ValueError("missing required field")
-            matching = []
-            for profile in active_profiles(profiles, source):
-                text = _norm(role + " " + (item.get("specialty") or ""))
-                terms = profile.get("keywords", []) + profile.get(
-                    "priority_keywords", []
-                )
-                if any(_norm(term) in text for term in terms if term) and not any(
-                    _norm(term) in text
-                    for term in profile.get("excluded_terms", [])
-                    if term
-                ):
-                    matching.append(profile["id"])
-            if not matching and not all_roles:
-                counts["skipped"] += 1
-                continue
             if source == "prefeitura_poa":
                 if not item.get("notice_id"):
                     raise ValueError("notice_id required")
@@ -70,11 +62,19 @@ def ingest(
             row = db.execute(
                 "SELECT id,data FROM jobs WHERE identity_key=?", (identity,)
             ).fetchone()
+            matching = [
+                profile["id"]
+                for profile in active_profiles(profiles, source)
+                if matches_profile(item, profile)
+            ]
+            if not matching and not all_roles and row is None:
+                counts["skipped"] += 1
+                continue
             old = json.loads(row["data"]) if row else None
             if old and (
                 old.get("ingest_origin") not in ("offline", "firecrawl")
                 or db.execute(
-                    "SELECT 1 FROM reviews WHERE job_id=? AND action IS NOT NULL LIMIT 1",
+                    "SELECT 1 FROM reviews WHERE job_id=? AND action IN ('approve','archive') LIMIT 1",
                     (row["id"],),
                 ).fetchone()
             ):
@@ -88,6 +88,7 @@ def ingest(
                 "updated_at",
                 "deadline_changed",
                 "decision",
+                "reason",
             }
             previous = (
                 {k: v for k, v in old.items() if k not in metadata} if old else None
@@ -103,16 +104,30 @@ def ingest(
                 for k, v in (previous or {}).items()
                 if k not in ("collected_at", "profiles")
             }
-            changed = content != prior_content
+            profile_changed = bool(old and old.get("profiles", []) != matching)
+            changed = content != prior_content or profile_changed
             if old:
                 last = datetime.fromisoformat(old["last_seen_at"])
                 if timestamp < last:
                     counts["unchanged"] += 1
                     continue
                 if timestamp == last:
-                    if changed:
+                    if content != prior_content:
                         raise ValueError(
                             "different data for the same collection timestamp"
+                        )
+                    if profile_changed:
+                        old["profiles"] = matching
+                        if old.get("decision") != "review":
+                            old["decision"] = (
+                                "archive" if not matching and not all_roles else "keep"
+                            )
+                        db.execute(
+                            "UPDATE jobs SET data=? WHERE id=?",
+                            (
+                                json.dumps(old, ensure_ascii=False, sort_keys=True),
+                                row["id"],
+                            ),
                         )
                     counts["unchanged"] += 1
                     continue
@@ -128,7 +143,7 @@ def ingest(
                 and previous["deadline"] != deadline
             ) or bool(old and old.get("deadline_changed") and conflict)
             closed = item.get("registration_open") is False or bool(
-                deadline and not is_open(item, timestamp.timestamp())
+                deadline and not is_open({"deadline": deadline}, timestamp.timestamp())
             )
             if closed and not conflict:
                 deadline_changed = False
@@ -146,7 +161,18 @@ def ingest(
                 last_seen_at=item["collected_at"],
                 updated_at=item["collected_at"] if changed else old["updated_at"],
                 deadline_changed=deadline_changed,
-                decision="review" if review else "keep",
+                decision=(
+                    "archive"
+                    if not matching and not all_roles and not closed
+                    else "review"
+                    if review
+                    else "keep"
+                ),
+                reason=(
+                    "cargo sem relação com o perfil"
+                    if not matching and not all_roles and not closed
+                    else item.get("reason")
+                ),
             )
             payload = json.dumps(data, ensure_ascii=False, sort_keys=True)
             if row:

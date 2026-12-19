@@ -139,3 +139,53 @@ def test_expired_changed_deadline_is_closed(tmp_path):
     ingest(db, [expired], [PROFILE])
     sources = [{"id": "gupy", "name": "Gupy", "allowed_domains": ["example.com"]}]
     assert list_jobs(db, sources, 1767355200)[0]["status"] == "closed"
+
+
+def test_reconcile_does_not_block_ingest_of_closed_job(tmp_path, monkeypatch):
+    import integrations
+    from integrations.delivery import dispatch, reconcile_delivery, schedule
+    from storage import claim
+
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://example.org/webhook")
+    db = connect(tmp_path / "db.sqlite")
+    ingest(db, [ITEM], [PROFILE])
+    db.execute("UPDATE jobs SET data=json_set(data, '$.decision', 'notify')")
+    schedule(db, 1, 1)
+    monkeypatch.setattr(
+        integrations,
+        "notify",
+        lambda _: (_ for _ in ()).throw(integrations.UncertainError()),
+    )
+    dispatch(db, claim(db, "worker", 2), lambda: 3)
+    reconcile_delivery(db, 1, 4, None, "operator", "ausência comprovada")
+    closed = dict(
+        ITEM, registration_open=False, collected_at="2026-01-02T12:00:00+00:00"
+    )
+    assert ingest(db, [closed], [PROFILE])["updated"] == 1
+    assert (
+        json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])[
+            "registration_open"
+        ]
+        is False
+    )
+
+
+def test_existing_job_loses_and_regains_profile_match(tmp_path):
+    db = connect(tmp_path / "db.sqlite")
+    ingest(db, [ITEM], [PROFILE])
+    updated = dict(ITEM, role="Analista", collected_at="2026-01-02T12:00:00+00:00")
+    assert ingest(db, [updated], [PROFILE])["updated"] == 1
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["profiles"] == []
+    assert data["decision"] == "archive"
+    assert (
+        ingest(
+            db,
+            [dict(updated, role="Dentista", collected_at="2026-01-03T12:00:00+00:00")],
+            [PROFILE],
+        )["updated"]
+        == 1
+    )
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["profiles"] == ["odonto"]
+    assert data["decision"] == "keep"

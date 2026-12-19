@@ -111,6 +111,63 @@ def test_read_only_and_duplicate_ids(ranking, monkeypatch, capsys):
     assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("role", ["Professor", "Dentista com exclusão"])
+def test_stale_profile_membership_is_revalidated_before_hermes(
+    ranking, monkeypatch, capsys, role
+):
+    path, db, sources, profiles, job = ranking
+    job["role"] = role
+    if role.endswith("exclusão"):
+        profiles[0]["excluded_terms"] = ["exclusão"]
+    db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
+    monkeypatch.setattr(
+        integrations,
+        "recommend",
+        lambda *_: pytest.fail("Hermes não deveria ser chamado"),
+    )
+
+    run(path, sources, profiles, "p", queue_discord=True)
+
+    assert json.loads(capsys.readouterr().out) == {
+        "recomendacoes": [],
+        "enfileiradas": [],
+    }
+    assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_current_filter_and_other_valid_profiles_are_preserved(ranking, monkeypatch):
+    path, db, sources, profiles, job = ranking
+    other = dict(profiles[0], id="other", keywords=["hospital"])
+    job["profiles"] = ["p", "other"]
+    db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
+    profiles.append(other)
+    monkeypatch.setattr(integrations, "recommend", lambda jobs, _: [jobs[0]["id"]])
+
+    run(path, sources, profiles, "p")
+
+    assert json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])[
+        "profiles"
+    ] == [
+        "p",
+        "other",
+    ]
+
+
+def test_unassociated_all_roles_job_is_not_sent_to_hermes(ranking, monkeypatch, capsys):
+    path, db, sources, profiles, job = ranking
+    job["profiles"] = []
+    db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
+    monkeypatch.setattr(
+        integrations,
+        "recommend",
+        lambda *_: pytest.fail("vaga sem associação não deve ser enviada"),
+    )
+
+    run(path, sources, profiles, "p")
+
+    assert json.loads(capsys.readouterr().out) == {"recomendacoes": []}
+
+
 def test_queue_dispatch_and_reingestion(ranking, monkeypatch):
     import time
 
@@ -230,6 +287,7 @@ def test_enqueued_ids_and_missing_profiles(ranking, monkeypatch, capsys):
 def test_incomplete_profile_and_no_candidates_report_empty_queue(ranking, capsys):
     path, db, sources, profiles, job = ranking
     profiles[0]["accepted_modalities"] = []
+    profiles[0].pop("preferred_cities")
     run(path, sources, profiles, "p", queue_discord=True)
     assert json.loads(capsys.readouterr().out)["enfileiradas"] == []
     job["registration_open"] = False

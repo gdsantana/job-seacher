@@ -10,15 +10,16 @@ import integrations
 from domain.config import active_profiles, profile_version
 from domain.dashboard import list_jobs
 from domain.decision import _norm, decision_for_score
+from domain.ingest import matches_profile
 from integrations.delivery import approved_snapshot, schedule
 from storage import transaction
 
 
 def _priority(job, profile):
     text = _norm(job.get("role", "") + " " + (job.get("specialty") or ""))
-    if any(_norm(t) in text for t in profile["excluded_terms"]):
+    if any(_norm(t) in text for t in profile.get("excluded_terms", [])):
         return False
-    if not any(_norm(t) in text for t in profile["keywords"]):
+    if not any(_norm(t) in text for t in profile.get("keywords", [])):
         return False
     weights = profile["weights"]
     score = (
@@ -29,13 +30,13 @@ def _priority(job, profile):
     score += (
         weights["city"]
         if _norm(job.get("city") or "")
-        in {_norm(x) for x in profile["preferred_cities"]}
+        in {_norm(x) for x in profile.get("preferred_cities", [])}
         else 0
     )
     score += (
         weights["modality"]
         if _norm(job.get("modality") or "")
-        in {_norm(x) for x in profile["accepted_modalities"]}
+        in {_norm(x) for x in profile.get("accepted_modalities", [])}
         else 0
     )
     return decision_for_score(score, profile) == "notify"
@@ -69,6 +70,7 @@ def run(db_path, sources, profiles, profile_id, *, queue_discord=False):
                 and job.get("source_id") in enabled
                 and profile_id in job.get("profiles", [])
                 and profile in active_profiles(profiles, job["source_id"])
+                and matches_profile(job, profile)
             ):
                 candidates.append(item)
         candidates = candidates[:20]
@@ -83,7 +85,7 @@ def run(db_path, sources, profiles, profile_id, *, queue_discord=False):
             for item in candidates
         ]
         preferences = {
-            k: profile[k]
+            k: profile.get(k, [])
             for k in (
                 "keywords",
                 "priority_keywords",
@@ -99,8 +101,8 @@ def run(db_path, sources, profiles, profile_id, *, queue_discord=False):
         queued = []
         if (
             queue_discord
-            and profile["preferred_cities"]
-            and profile["accepted_modalities"]
+            and profile.get("preferred_cities")
+            and profile.get("accepted_modalities")
         ):
             with transaction(db):
                 current = {

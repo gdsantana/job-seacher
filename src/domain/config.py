@@ -26,6 +26,9 @@ _SOURCE_KEYS = {
     "attachment_selector",
     "max_pages",
     "wait_for_ms",
+    "structured",
+    "notice_url",
+    "schedule_url",
 }
 _PROFILE_KEYS = {
     "id",
@@ -159,12 +162,29 @@ def load_config(directory, adapters):
             if not isinstance(adapter, str) or adapter not in adapters:
                 _fail(f"{where}.adapter", "adaptador desconhecido")
             _public_url(url, domains, f"{where}.listing_url")
+        if "structured" in src and type(src["structured"]) is not bool:
+            _fail(f"{where}.structured", "booleano obrigatório")
+        if src.get("structured"):
+            if (
+                sid not in {"gupy", "sesc_rs", "prefeitura_poa"}
+                or adapter != "firecrawl"
+            ):
+                _fail(f"{where}.structured", "fonte ou adaptador estruturado inválido")
+            if sid == "prefeitura_poa":
+                for key in ("notice_url", "schedule_url"):
+                    _public_url(src.get(key), domains, f"{where}.{key}")
+                    if urlsplit(src[key]).scheme != "https" or not urlsplit(
+                        src[key]
+                    ).path.lower().endswith(".pdf"):
+                        _fail(f"{where}.{key}", "URL HTTPS de PDF obrigatória")
+                if src["notice_url"] == src["schedule_url"]:
+                    _fail(where, "PDFs devem ser distintos")
         if "wait_for_ms" in src and (
             type(src["wait_for_ms"]) is not int or not 0 <= src["wait_for_ms"] <= 30000
         ):
             _fail(f"{where}.wait_for_ms", "inteiro entre 0 e 30000 obrigatório")
         if adapter == "firecrawl":
-            if (
+            if not src.get("structured") and (
                 not isinstance(src.get("link_selector"), str)
                 or not src["link_selector"].strip()
             ):

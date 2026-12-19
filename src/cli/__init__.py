@@ -13,6 +13,7 @@ from urllib3.exceptions import HTTPError
 
 from discovery import ADAPTERS, DiscoveryError
 from domain.config import load_config
+from integrations import RetryableError
 from storage import connect
 
 
@@ -70,6 +71,9 @@ def parser():
     ingest.add_argument(
         "--all-roles", action="store_true", help="Inclui cargos fora dos perfis ativos"
     )
+    recommend = commands.add_parser("recommend", help="Recomenda vagas para um perfil")
+    recommend.add_argument("--profile", required=True)
+    recommend.add_argument("--queue-discord", action="store_true")
     commands.add_parser("init-db")
     commands.add_parser("status")
     return app
@@ -84,6 +88,16 @@ def main(argv=None):
                 pass
             return 0
         sources, profiles = load_config(args.config, ADAPTERS)
+        if args.command == "recommend":
+            from cli.recommend import run
+
+            return run(
+                args.db,
+                sources,
+                profiles,
+                args.profile,
+                queue_discord=args.queue_discord,
+            )
         if args.command == "ingest":
             from cli.ingest import run
 
@@ -103,6 +117,12 @@ def main(argv=None):
             if not source or not source.get("adapter"):
                 print("Fonte desconhecida ou sem configuração.", file=sys.stderr)
                 return 1
+            if args.action == "test" and source.get("structured"):
+                from discovery.structured import collect
+                from domain.normalize import normalize
+
+                print(f"{len(normalize(collect(source, profiles), [source]))} vagas")
+                return 0
             if args.action == "test":
                 batch = ADAPTERS[source["adapter"]](source).discover(source, None)
                 print(f"{len(batch['references'])} referências")
@@ -173,10 +193,20 @@ def main(argv=None):
                 reprocess(
                     db,
                     profile,
-                    {s["id"] for s in sources if s.get("enabled")},
+                    {
+                        s["id"]
+                        for s in sources
+                        if s.get("enabled") and not s.get("structured")
+                    },
                     time.time(),
                 )
-                drain(db, sources, profiles, time.time, stages=["analyze", "deliver"])
+                drain(
+                    db,
+                    [s for s in sources if not s.get("structured")],
+                    profiles,
+                    time.time,
+                    stages=["analyze", "deliver"],
+                )
             elif args.command == "review":
                 from cli.review import list_pending, resolve
 
@@ -197,7 +227,14 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("Operação interrompida.", file=sys.stderr)
         return 130
-    except (sqlite3.Error, DiscoveryError, HTTPError, OSError, ValueError) as exc:
+    except (
+        sqlite3.Error,
+        DiscoveryError,
+        HTTPError,
+        OSError,
+        ValueError,
+        RetryableError,
+    ) as exc:
         print(
             f"Operação falhou ({type(exc).__name__}). Verifique a configuração e as pendências.",
             file=sys.stderr,

@@ -2,8 +2,9 @@ sources:
   - id: gupy
     name: Gupy
     enabled: false
-    listing_url: null
-    adapter: null
+    listing_url: https://oralsin.gupy.io/
+    adapter: firecrawl
+    structured: true
     allowed_domains: [oralsin.gupy.io]
     interval_minutes: 360
     ocr: auto
@@ -50,6 +51,7 @@ sources:
   - id: sesc_rs
     name: SESC RS
     enabled: false
+    structured: true
     listing_url: https://www.trabalhenosistema.com.br/vagas/vagas-disponiveis
     adapter: firecrawl
     allowed_domains: [www.trabalhenosistema.com.br]

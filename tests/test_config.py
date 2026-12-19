@@ -59,7 +59,7 @@ def test_invalid_source(tmp_path, key, value):
     import yaml
 
     sources = yaml.safe_load((ROOT / "config/sources.yaml").read_text())
-    sources["sources"][0][key] = value
+    next(s for s in sources["sources"] if s["id"] == "vila_nova")[key] = value
     (tmp_path / "sources.yaml").write_text(yaml.safe_dump(sources))
     (tmp_path / "profiles.yaml").write_text((ROOT / "config/profiles.yaml").read_text())
     with pytest.raises(ValueError):
@@ -85,3 +85,32 @@ def test_invalid_profile(tmp_path, before, after):
 def test_unregistered_adapter_fails_before_collection():
     with pytest.raises(ValueError, match="adaptador desconhecido"):
         load_config(ROOT / "config", {})
+
+
+def test_prefeitura_structured_urls(tmp_path):
+    import yaml
+
+    data = yaml.safe_load((ROOT / "config/sources.yaml").read_text())
+    source = next(s for s in data["sources"] if s["id"] == "prefeitura_poa")
+    source.update(
+        structured=True,
+        notice_url="https://prefeitura.poa.br/a.pdf",
+        schedule_url="https://prefeitura.poa.br/b.pdf",
+    )
+    (tmp_path / "profiles.yaml").write_text((ROOT / "config/profiles.yaml").read_text())
+
+    def validate():
+        (tmp_path / "sources.yaml").write_text(yaml.safe_dump(data))
+        return load_config(tmp_path, {"firecrawl": object()})
+
+    validate()
+    for key, value in [
+        ("schedule_url", source["notice_url"]),
+        ("notice_url", "http://prefeitura.poa.br/a.pdf"),
+        ("structured", "true"),
+    ]:
+        original = source[key]
+        source[key] = value
+        with pytest.raises(ValueError):
+            validate()
+        source[key] = original

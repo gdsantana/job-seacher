@@ -10,8 +10,15 @@ from storage import transaction
 
 
 def ingest(
-    db, items: list[dict], profiles: list[dict], *, all_roles: bool = False
+    db,
+    items: list[dict],
+    profiles: list[dict],
+    *,
+    all_roles: bool = False,
+    origin: str = "offline",
 ) -> dict[str, int]:
+    if origin not in ("offline", "firecrawl"):
+        raise ValueError("unsupported ingest origin")
     counts = dict.fromkeys(("inserted", "updated", "unchanged", "skipped"), 0)
     with transaction(db):
         for item in items:
@@ -65,7 +72,7 @@ def ingest(
             ).fetchone()
             old = json.loads(row["data"]) if row else None
             if old and (
-                old.get("ingest_origin") != "offline"
+                old.get("ingest_origin") not in ("offline", "firecrawl")
                 or db.execute(
                     "SELECT 1 FROM reviews WHERE job_id=? AND action IS NOT NULL LIMIT 1",
                     (row["id"],),
@@ -111,7 +118,7 @@ def ingest(
                     continue
             history = list(old.get("history", [])) if old else []
             if old and changed:
-                history.append(previous)
+                history.append(dict(previous, ingest_origin=old["ingest_origin"]))
             deadline = item.get("deadline")
             conflict = item.get("deadline_conflict")
             deadline_changed = bool(
@@ -133,7 +140,7 @@ def ingest(
             data = dict(
                 item,
                 profiles=matching,
-                ingest_origin="offline",
+                ingest_origin=origin,
                 history=history,
                 first_seen_at=old["first_seen_at"] if old else item["collected_at"],
                 last_seen_at=item["collected_at"],

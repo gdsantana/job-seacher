@@ -1,4 +1,12 @@
 sources:
+  - id: gupy
+    name: Gupy
+    enabled: false
+    listing_url: null
+    adapter: null
+    allowed_domains: [oralsin.gupy.io]
+    interval_minutes: 360
+    ocr: auto
   - id: vila_nova
     name: Hospital Vila Nova
     enabled: false

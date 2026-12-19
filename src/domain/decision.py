@@ -202,6 +202,22 @@ def _verify_job(job, pages):
     return deadline
 
 
+def job_identity(job):
+    ident_values = [
+        job.get("employer"),
+        job.get("notice_id"),
+        job.get("role_code") or job.get("role"),
+        job.get("specialty") or "",
+        job.get("city"),
+        job.get("state"),
+    ]
+    return hashlib.sha256(
+        json.dumps(
+            [_norm(v) for v in ident_values], ensure_ascii=False, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+
+
 def decide(job, profile, pages, now):
     if (
         not isinstance(job, dict)
@@ -239,19 +255,7 @@ def decide(job, profile, pages, now):
     }[publication]
     if not any(_norm(term) in cited for term in pub_terms):
         raise ValueError("publication_type sem evidência")
-    ident_values = [
-        job.get("employer"),
-        job.get("notice_id"),
-        job.get("role_code") or job.get("role"),
-        job.get("specialty") or "",
-        job.get("city"),
-        job.get("state"),
-    ]
-    identity = hashlib.sha256(
-        json.dumps(
-            [_norm(v) for v in ident_values], ensure_ascii=False, separators=(",", ":")
-        ).encode()
-    ).hexdigest()
+    identity = job_identity(job)
 
     def result(decision, score, reason):
         return {

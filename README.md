@@ -6,6 +6,8 @@
 
 ## Dashboard de consulta
 
+A ingestão offline de relatórios locais alimenta o SQLite sem coleta ou alertas. Veja os comandos e limites no [guia do dashboard](docs/dashboard.md).
+
 O [dashboard React](docs/dashboard.md) consulta o SQLite existente por uma API local de leitura. Para iniciar um banco vazio e abrir a interface, siga as instruções no guia. Não são necessários Hermes ou credenciais. A amostra está disponível apenas com `?demo=1`. A publicação na rede privada segue pendente no [plano 09](docs/planos/09-dashboard.md).
 
 ## Executar o backend localmente

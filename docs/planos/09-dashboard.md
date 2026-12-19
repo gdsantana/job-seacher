@@ -14,7 +14,7 @@ Este trabalho pode avançar com a amostra local enquanto o piloto de coleta est�
 
 ## 9.2 · Consolidar o acervo para leitura
 
-A projeção lê somente vagas estruturadas persistidas pelo fluxo de análise existente. Anúncios sem número de edital e IDs avulsos das provas de coleta ainda não têm suporte automático nem ingestão de arquivo. Uma amostra JSON não entra no banco automaticamente.
+A projeção lê vagas estruturadas do fluxo de análise e da ingestão offline de relatórios suportados. Uma amostra JSON não entra no banco automaticamente. O procedimento está no [guia do dashboard](../dashboard.md).
 
 - [x] Definir a projeção das oportunidades, revisões e versões existentes, com origem, perfis e situação calculada pelo relógio do servidor.
 - [x] Testar perfis sobrepostos, dois cargos no mesmo edital, ausência de prazo, retificação, encerramento e virada do dia em Porto Alegre.

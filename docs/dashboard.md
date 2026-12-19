@@ -26,6 +26,21 @@ npm run dev -- --host 127.0.0.1
 
 Abra a URL exibida pelo Vite. O proxy encaminha `/api/` para `127.0.0.1:8000`. A API roda separada do agendador e não exige Firecrawl, Hermes ou credenciais. O banco padrão é `data/jobs.sqlite`. Para outro caminho, passe `--db CAMINHO` antes do subcomando em ambos os comandos Python. Os dados persistem no arquivo SQLite entre reinícios. Um banco vazio retorna lista vazia. Banco ausente ou indisponível retorna erro 503, sem criar arquivo automaticamente. Para ver a amostra, acrescente `?demo=1` à URL. Para conferir o build, execute `npm run preview -- --host 127.0.0.1` com a API ativa.
 
+## Importar relatórios locais
+
+A fase 1 importa relatórios JSON já coletados, sem acesso à rede ou envio de alertas. Os arquivos abaixo são locais, ignorados pelo Git e não são distribuídos com o projeto. O comando cria ou atualiza o banco indicado.
+
+```sh
+uv run job-searcher --db data/validacao-ingestao.sqlite ingest --file data/firecrawl-poa.json --file data/sesc-poa.json --file data/vaga-poa-cp-871.json
+uv run job-searcher --db data/validacao-ingestao.sqlite api
+```
+
+Acrescente `--dry-run` ao comando de ingestão para simular em memória sem gravar no banco. Acrescente `--all-roles` para incluir cargos sem correspondência no perfil. Nos arquivos de validação, o perfil padrão de odontologia aceita três vagas e ignora a do Sesc. Com `--all-roles`, entram quatro, sendo três a conferir e uma encerrada. A situação é calculada no momento da consulta e pode mudar com o tempo. Use o mesmo `--db` na ingestão e na API. Reinicie a API após alterar a configuração da Gupy para relê-la.
+
+Os relatórios aceitos seguem o formato das três amostras de abertura indicadas acima. No YAML atual, a Gupy permite apenas o domínio `oralsin.gupy.io`. A correspondência usa palavras-chave e exclusões dos perfis ativos para a fonte. Ela não aplica todas as regras de decisão do coletor. Reimportações preservam a identidade e ignoram dados mais antigos. Uma edição com o mesmo instante de coleta e conteúdo diferente causa erro. Gere um novo instante para uma nova coleta. Registros já revisados ou vindos de outro fluxo são ignorados. O perfil associado não integra o conteúdo da publicação. O histórico guarda versões anteriores dos campos normalizados quando mudam, e não o relatório bruto completo.
+
+Uma mudança entre dois prazos conhecidos, quando o novo prazo está vigente, fica a conferir até uma coleta posterior confirmar a mesma data sem conflito. Repetir o mesmo arquivo não confirma a mudança. Um prazo antes ausente e agora válido pode ser aceito. Prazo ausente ou contraditório continua a conferir. Encerramento explícito sem conflito aparece como encerrado. A ingestão não abre revisão manual nem envia alertas.
+
 ## Fluxo da tela
 
 1. A lista mostra cargo, instituição, cidade, fonte e situação. Os filtros de situação exibem a contagem após a busca e a escolha da fonte. Os números representam oportunidades únicas.
@@ -89,7 +104,7 @@ Exemplo de resposta `200 application/json` com dados fictícios.
 - O Python produz uma linha por `jobs.id` estável, representado como texto. Usar a URL original validada e o nome da fonte. Associações a múltiplos perfis, evidências e versões não multiplicam linhas. Preservar cargos diferentes publicados no mesmo PDF.
 - `as_of` indica o instante da consulta com fuso. Não representa a data da última coleta. `deadline` aceita data civil inclusiva ou instante ISO 8601 com fuso. Interpretar prazos em `America/Sao_Paulo`. Valores ausentes usam `null`, incluindo remuneração, modalidade e contrato. O salário é um número em reais.
 - O backend resolve `status` no momento da consulta, independentemente do estado dos alertas. Prazo contraditório, versão substituída sem análise ou revisão pendente resultam em `review`, com prioridade sobre encerramento. Sem esses impedimentos, inscrição explicitamente encerrada ou prazo vencido de vaga aceita resulta em `closed`. Ausência de prazo ou decisão de revisão resulta em `review`. Uma abertura aceita com prazo vigente resulta em `open`. O arquivamento manual exclui a vaga da consulta. Uma vaga aceita e reprocessada com inscrições encerradas pode permanecer visível como `closed`. Tipos de publicação fora do recorte são excluídos.
-- O primeiro recorte inclui somente vagas estruturadas e identificadas persistidas pelo fluxo de análise existente. Anúncios sem número de edital e IDs avulsos das provas de coleta ainda não têm suporte automático nem ingestão de arquivo. Uma referência de PDF, um erro de OCR ou uma tarefa pendente de análise não contam como vaga. Não deduzir situação apenas da decisão de retenção nem da presença do link na listagem.
+- O recorte inclui vagas estruturadas do fluxo de análise e relatórios locais das fontes suportadas pela ingestão offline. A importação não ocorre automaticamente. Uma referência de PDF, um erro de OCR ou uma tarefa pendente de análise não contam como vaga. Não deduzir situação apenas da decisão de retenção nem da presença do link na listagem.
 - `note` contém uma observação curta gerada pelo servidor. Projetar explicitamente os campos públicos. Não expor dados de candidatos, páginas brutas, segredos, comandos do agente ou detalhes da fila.
 - Ordenar por prazo confirmado mais próximo entre as abertas, depois por registros a conferir e encerrados, com desempate por ID. Lista vazia retorna `200` com `jobs: []`. Banco indisponível retorna `503` com código de erro estável e diagnóstico privado. A interface deve permitir tentar novamente.
 

@@ -4,6 +4,10 @@
 
 O SQLite é privado do coletor e reside em volume persistente. Abaixo estão as responsabilidades lógicas para orientar as migrações. O esquema físico e os nomes de estados são propostas.
 
+## Ingestão offline implementada
+
+A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitura pela identidade de negócio. Repetir o mesmo conteúdo e instante não duplica registros. Dados mais antigos são ignorados e conteúdo diferente no mesmo instante é rejeitado. Mudanças posteriores preservam no histórico somente os campos normalizados anteriores. Registros revisados ou originados em outro fluxo não são sobrescritos. Veja o [procedimento](dashboard.md#importar-relatórios-locais).
+
 ## Quatro perguntas diferentes
 
 | Pergunta | Dados a preservar | Regra de repetição |

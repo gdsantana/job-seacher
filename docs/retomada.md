@@ -4,13 +4,15 @@ O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para lo
 
 ## Estado em 19/12/2026
 
-O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A suíte Python passou em 106 testes com um teste de OCR ignorado no host.
+O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A validação atual passou em 146 testes Python, com um ignorado pela ausência do Tesseract. Ruff e `npm test` passaram.
+
+A fase 1 da ingestão offline já importa relatórios locais para o SQLite sem ativar fontes ou alertas. Os comandos e limites estão no [guia do dashboard](dashboard.md).
 
 O [dashboard](dashboard.md) consulta o SQLite por uma API local em processo separado. A amostra é explícita e independente do banco. A integração local foi validada com três vagas sintéticas em SQLite temporário, incluindo reinício dos serviços, atualização externa, recuperação de rede, teclado, foco, larguras de 320, 390 e 844 px e fuso de Tóquio. Faltam leitor de tela, rotação física e implantação privada em 9.5. A ativação de fontes e integrações segue separada.
 
 ## Coleta web em 18/12/2026
 
-O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na CLI e na agenda. Iniciar o serviço antes de testar fontes. As dez fontes cadastradas permanecem desativadas. O próximo passo de infraestrutura é conferir o isolamento e medir os recursos do Firecrawl na VM.
+O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na CLI e na agenda. Iniciar o serviço antes de testar fontes. As onze fontes cadastradas permanecem desativadas. O próximo passo de infraestrutura é conferir o isolamento e medir os recursos do Firecrawl na VM.
 
 - Prefeitura — 23 referências a PDF na listagem. O edital 044/2026, verificado à parte, manteve o SHA-256 original e as 30 páginas.
 - Sesc — 16 referências no estado e oito em Porto Alegre. A CLI em Docker confirmou a comunicação com a API. Em dois ciclos da vaga 39761 com SQLite temporário, houve um documento, uma versão e uma extração. A validação terminou antes da classificação, sem integrações de saída.
@@ -26,7 +28,7 @@ As decisões vigentes são `archive`, `review`, `keep` e `notify`. Ao atualizar 
 | Marco local | Resultado e pendência |
 |---|---|
 | 01 | Firecrawl local validado. Falta validar o isolamento do Hermes no CT 106. |
-| 02 · `4b207b6` | YAML com validação, fila com reserva, retomada e transações. Migração SQLite atual 2. A CLI lista dez fontes desativadas e um perfil. |
+| 02 · `4b207b6` | YAML com validação, fila com reserva, retomada e transações. Migração SQLite atual 2. A CLI lista onze fontes desativadas e um perfil. |
 | 03 · `4b207b6`, `e0bb9bc`, `2ada0f6` | Descoberta HTML, paginação, anexos, validação de destinos, revalidação e versões. Teste público descrito abaixo. Falta uma listagem do Vila Nova. |
 | 04 · `bda928a`, `e0bb9bc` | HTML, PDF, imagem, OCR, classificação e decisão por perfil. O contrato do Hermes foi simulado. |
 | 05 e 06 · `2ada0f6`, `3ade119`, `3630c5b` | Entregas, revisão, reconciliação, agenda, CLI e testes de falhas. Repetição com SQLite reaberto entre os ciclos. Webhook real desligado. |
@@ -34,7 +36,7 @@ As decisões vigentes são `archive`, `review`, `keep` e `notify`. Ao atualizar 
 | 08 | Expansão após o piloto. |
 | 09 | API e integração local validadas. Faltam leitor de tela, rotação física e implantação privada. |
 
-A validação atual passou com 114 testes Python e um ignorado por falta de Tesseract, além de Ruff, testes e build do frontend.
+Na validação da ingestão em banco separado, o `--dry-run` padrão aceitou três registros e ignorou um. Com `--all-roles`, foram incluídos quatro. Na repetição, o resultado foi quatro `unchanged` e zero nos demais contadores. Não foram criadas tarefas nem entregas e o banco padrão permaneceu inalterado.
 
 ## Como repetir a validação
 

@@ -52,6 +52,24 @@ def parser():
     commands.add_parser("serve")
     api = commands.add_parser("api")
     api.add_argument("--port", type=int, default=8000)
+    ingest = commands.add_parser(
+        "ingest",
+        help="Importa relatórios JSON locais",
+        description="Importa relatórios JSON locais sem acessar a rede.",
+    )
+    ingest.add_argument(
+        "--file",
+        type=Path,
+        action="append",
+        required=True,
+        help="Arquivo JSON; pode ser repetido",
+    )
+    ingest.add_argument(
+        "--dry-run", action="store_true", help="Simula sem alterar o banco"
+    )
+    ingest.add_argument(
+        "--all-roles", action="store_true", help="Inclui cargos fora dos perfis ativos"
+    )
     commands.add_parser("init-db")
     commands.add_parser("status")
     return app
@@ -66,6 +84,10 @@ def main(argv=None):
                 pass
             return 0
         sources, profiles = load_config(args.config, ADAPTERS)
+        if args.command == "ingest":
+            from cli.ingest import run
+
+            return run(args, sources, profiles)
         if args.command == "api":
             from cli.api import serve
 

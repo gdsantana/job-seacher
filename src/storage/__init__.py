@@ -36,6 +36,12 @@ def connect(path):
     db = sqlite3.connect(path, isolation_level=None, timeout=30)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    migrate(db)
+    return db
+
+
+def migrate(db):
+    """Apply schema migrations to an open connection."""
     with transaction(db):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version > 2:
@@ -48,7 +54,6 @@ def connect(path):
         if version < 2:
             db.execute("ALTER TABLE reviews ADD COLUMN resolution TEXT")
             db.execute("PRAGMA user_version=2")
-    return db
 
 
 @contextmanager

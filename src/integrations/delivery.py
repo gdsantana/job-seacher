@@ -53,6 +53,28 @@ def schedule(db, job_id, now, *, approved_data=None, approved_profiles=None):
             "INSERT INTO deliveries(job_id,channel,event,state) VALUES(?,'discord','opening','pending') ON CONFLICT(job_id,channel,event) DO NOTHING",
             (job_id,),
         )
+        old = db.execute(
+            "SELECT * FROM deliveries WHERE job_id=? AND channel='discord' AND event='opening'",
+            (job_id,),
+        ).fetchone()
+        if (
+            old
+            and old["state"] == "review"
+            and old["attempts"] == 0
+            and approved_data is not None
+            and job.get("decision") in ("notify", "keep")
+            and job.get("registration_open") is not False
+            and not job.get("deadline_conflict")
+            and approved_snapshot(approved_data) == approved_snapshot(json.dumps(job))
+            and db.execute(
+                "SELECT 1 FROM tasks WHERE stage='deliver' AND key=? AND state='completed' AND json_extract(payload,'$.approved_hash') IS NOT NULL LIMIT 1",
+                (str(old["id"]),),
+            ).fetchone()
+        ):
+            db.execute(
+                "UPDATE deliveries SET state='pending',reason=NULL WHERE id=?",
+                (old["id"],),
+            )
         delivery = db.execute(
             "SELECT id FROM deliveries WHERE job_id=? AND channel='discord' AND event='opening' AND state='pending'",
             (job_id,),

@@ -1,11 +1,12 @@
 """Run a bounded local sample without starting the Job Searcher pipeline."""
 
+import itertools
 import json
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from discovery import ADAPTERS
+from discovery import ADAPTERS, DiscoveryError, _host
 from domain.config import load_config
 from domain.decision import TZ
 from domain.gupy_jobs import job_url, parse_job
@@ -16,36 +17,75 @@ BOARD = "https://oralsin.gupy.io/"
 OUTPUT = Path("data/firecrawl-poa.json")
 
 
-def collect() -> dict:
-    _, profiles = load_config("config", ADAPTERS)
+def collect(source=None, profiles=None) -> dict:
+    if profiles is None:
+        _, profiles = load_config("config", ADAPTERS)
     profile = next(
-        (p for p in profiles if p["id"] == "odontologia" and p["enabled"]), None
+        (p for p in profiles if p.get("id") == "odontologia" and p.get("enabled")), None
     )
-    if not profile:
+    if not profile and profiles is not None and source is None:
         raise ValueError("Perfil odontologia inativo ou ausente")
+    board = source["listing_url"] if source else BOARD
+    cities = (
+        list(
+            dict.fromkeys(
+                c
+                for p in profiles
+                if p.get("enabled")
+                for c in p.get("preferred_cities", [])
+            )
+        )
+        or CITIES
+    )
+    if source is None:
+        cities = CITIES
+        profiles = [profile]
+    keywords = list(
+        dict.fromkeys(
+            k for p in profiles if p.get("enabled") for k in p.get("keywords", [])
+        )
+    )
+    allowed = source["allowed_domains"] if source else None
+
+    def permitted(url):
+        if allowed is None:
+            return True
+        try:
+            _host(url, allowed)
+            return True
+        except DiscoveryError:
+            return False
+
+    if not permitted(board):
+        raise ValueError("Domínio não permitido")
     searches, errors, jobs, rejected = [], [], [], []
     try:
         mapped = {
             url
-            for link in firecrawl.map_site(BOARD)
-            if link.startswith(BOARD) and (url := job_url(link))
+            for link in firecrawl.map_site(board)
+            if permitted(link) and link.startswith(board) and (url := job_url(link))
         }
     except (RuntimeError, TypeError, ValueError) as exc:
-        errors.append({"board": BOARD, "error": str(exc)})
+        errors.append({"board": board, "error": str(exc)})
         mapped = set()
     # shortcut: sample by numeric ID, use pagination for full coverage.
     sample = sorted(mapped, key=lambda url: int(url.rsplit("/", 1)[1]), reverse=True)[
         :5
     ]
     candidates = dict.fromkeys(sample, "map")
-    for city in CITIES:
-        query = f'dentista "{city}" vaga site:gupy.io/jobs'
+    # shortcut: search at most 20 combinations, use pagination for broader coverage.
+    for keyword, city in itertools.islice(
+        ((k, c) for k in (keywords if source else ["dentista"]) for c in cities), 20
+    ):
+        query = f'{keyword} "{city}" vaga site:gupy.io/jobs'
         try:
             results = firecrawl.search(query, 5)
         except (RuntimeError, TypeError, ValueError) as exc:
             errors.append({"query": query, "error": str(exc)})
             continue
-        urls = [url for result in results if (url := job_url(result))]
+        urls = [
+            url for result in results if permitted(result) and (url := job_url(result))
+        ]
         searches.append(
             {"query": query, "results": len(results), "eligible_urls": urls}
         )
@@ -56,7 +96,7 @@ def collect() -> dict:
     for url, origin in candidates.items():
         try:
             data = firecrawl.scrape(url)
-            job = parse_job(url, data, CITIES, profile["keywords"])
+            job = parse_job(url, data, cities, keywords, dental_only=source is None)
         except RuntimeError as exc:
             errors.append({"source_url": url, "error": str(exc)})
             continue
@@ -71,8 +111,8 @@ def collect() -> dict:
             rejected.append(url)
     return {
         "collected_at": datetime.now(TZ).isoformat(timespec="seconds"),
-        "cities": CITIES,
-        "map": {"board": BOARD, "eligible": len(mapped), "sample": sample},
+        "cities": cities,
+        "map": {"board": board, "eligible": len(mapped), "sample": sample},
         "searches": searches,
         "attempted": len(candidates),
         "rejected": rejected,

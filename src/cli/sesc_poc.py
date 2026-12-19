@@ -10,7 +10,9 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from discovery import DiscoveryError, _host
 from domain.decision import PII, TZ
+from domain.gupy_jobs import _norm
 from integrations.firecrawl import scrape
 
 LISTING = "https://www.trabalhenosistema.com.br/vagas/vagas-disponiveis"
@@ -20,18 +22,29 @@ DETAIL = re.compile(
 OUTPUT = Path("data/sesc-poa.json")
 
 
-def _page(url):
-    page = scrape(url, render_html=True, wait_for_ms=5000)
+def _page(url, wait_for_ms=5000):
+    page = scrape(url, render_html=True, wait_for_ms=wait_for_ms)
     if page["metadata"].get("url") != url:
         raise ValueError("O portal redirecionou a página solicitada")
     return BeautifulSoup(page["html"], "html.parser")
 
 
-def collect():
+def collect(source=None, profiles=None):
+    listing = source["listing_url"] if source else LISTING
+    allowed = source["allowed_domains"] if source else ["www.trabalhenosistema.com.br"]
+    try:
+        _host(listing, allowed)
+    except DiscoveryError:
+        raise ValueError("Domínio não permitido") from None
     cards = {}
-    for link in _page(LISTING).select("a[href]"):
-        url = urljoin(LISTING, link["href"])
+    page = _page(listing, source.get("wait_for_ms", 5000)) if source else _page(listing)
+    for link in page.select("a[href]"):
+        url = urljoin(listing, link["href"])
         if DETAIL.fullmatch(url):
+            try:
+                _host(url, allowed)
+            except DiscoveryError:
+                continue
             cards[url] = [h.get_text(" ", strip=True) for h in link.select("h3")]
     matches = {
         url: fields
@@ -40,22 +53,53 @@ def collect():
         and fields[1] == "Porto Alegre"
         and re.search(r"\bSESC\b", fields[2], re.IGNORECASE)
     }
-    if not matches:
-        raise ValueError(
-            f"Nenhum anúncio do Sesc de Porto Alegre identificado em {len(cards)} cartões"
-        )
-    url = next(
-        (
+    if not cards or any(
+        len(fields) != 3 or not all(fields) for fields in cards.values()
+    ):
+        raise ValueError("Listagem não reconhecida")
+    if profiles is None:
+        if not matches:
+            raise ValueError("Nenhum anúncio do Sesc de Porto Alegre identificado")
+        selected = [
+            next(
+                (
+                    u
+                    for u, fields in matches.items()
+                    if fields[0] == "AUXILIAR ADMINISTRATIVO I"
+                ),
+                next(iter(matches)),
+            )
+        ]
+    else:
+        keywords = [
+            k for p in profiles if p.get("enabled") for k in p.get("keywords", [])
+        ]
+        selected = [
             u
-            for u, (role, _, _) in matches.items()
-            if role == "AUXILIAR ADMINISTRATIVO I"
-        ),
-        next(iter(matches)),
-    )
-    role, city, unit = matches[url]
-    headings = [
-        (h.name, h.get_text(" ", strip=True)) for h in _page(url).select("h2,h3")
-    ]
+            for u, fields in matches.items()
+            if any(
+                re.search(rf"\b{re.escape(_norm(k))}\b", _norm(fields[0]))
+                for k in keywords
+            )
+        ]
+    jobs = []
+    for url in selected:
+        jobs.append(
+            _job(url, matches[url], source.get("wait_for_ms", 5000) if source else None)
+        )
+    return {
+        "collected_at": datetime.now(TZ).isoformat(timespec="seconds"),
+        "listing_url": listing,
+        "cards": len(cards),
+        "sesc_porto_alegre": len(matches),
+        "jobs": jobs,
+    }
+
+
+def _job(url, card, wait_for_ms=None):
+    role, city, unit = card
+    page = _page(url, wait_for_ms) if wait_for_ms is not None else _page(url)
+    headings = [(h.name, h.get_text(" ", strip=True)) for h in page.select("h2,h3")]
     fields = {
         label.rstrip(":"): PII.sub("[contato removido]", value)
         for (tag, label), (following, value) in itertools.pairwise(headings)
@@ -69,32 +113,24 @@ def collect():
     ):
         raise ValueError("Identificação da vaga divergente entre listagem e detalhes")
     return {
-        "collected_at": datetime.now(TZ).isoformat(timespec="seconds"),
-        "listing_url": LISTING,
-        "cards": len(cards),
-        "sesc_porto_alegre": len(matches),
-        "jobs": [
-            {
-                "external_id": fields["Código"],
-                "role": role,
-                "function": fields.get("Função"),
-                "employer": unit,
-                "city": city,
-                "area": fields.get("Área"),
-                "published_on": datetime.strptime(fields["Divulgação"], "%d/%m/%Y")
-                .date()
-                .isoformat()
-                if fields.get("Divulgação")
-                else None,
-                "schedule": fields.get("Horário"),
-                "remuneration": fields.get("Remuneração"),
-                "pcd_label": ("h2", "Vaga PCD") in headings,
-                "activities": fields.get("Atividades"),
-                "requirements": fields.get("Requisitos"),
-                "selection": fields.get("Etapa"),
-                "source_url": url,
-            }
-        ],
+        "external_id": fields["Código"],
+        "role": role,
+        "function": fields.get("Função"),
+        "employer": unit,
+        "city": city,
+        "area": fields.get("Área"),
+        "published_on": datetime.strptime(fields["Divulgação"], "%d/%m/%Y")
+        .date()
+        .isoformat()
+        if fields.get("Divulgação")
+        else None,
+        "schedule": fields.get("Horário"),
+        "remuneration": fields.get("Remuneração"),
+        "pcd_label": ("h2", "Vaga PCD") in headings,
+        "activities": fields.get("Atividades"),
+        "requirements": fields.get("Requisitos"),
+        "selection": fields.get("Etapa"),
+        "source_url": url,
     }
 
 

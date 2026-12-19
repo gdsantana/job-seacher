@@ -47,7 +47,12 @@ def _deadline(markdown):
 
 
 def parse_job(
-    url: str, data: dict, cities: list[str], keywords: list[str]
+    url: str,
+    data: dict,
+    cities: list[str],
+    keywords: list[str],
+    *,
+    dental_only: bool = True,
 ) -> dict | None:
     meta, markdown = data["metadata"], data["markdown"]
     for key in ("url", "canonicalUrl"):
@@ -71,7 +76,7 @@ def parse_job(
         raise ValueError("Título inválido")
     role = re.split(r"\s*[|–—]\s*|\s+-\s+", title, maxsplit=1)[0].strip()
     normalized = _norm(role)
-    if not re.match(
+    if dental_only and not re.match(
         r"^(?:cirurgiao[- ]+)?(?:dentista|odontologo|odontopediatra)\b", normalized
     ):
         return None

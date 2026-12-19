@@ -50,6 +50,9 @@ def parser():
     choice.add_argument("--reference")
     choice.add_argument("--absent", action="store_true")
     commands.add_parser("serve")
+    api = commands.add_parser("api")
+    api.add_argument("--port", type=int, default=8000)
+    commands.add_parser("init-db")
     commands.add_parser("status")
     return app
 
@@ -57,7 +60,17 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command == "init-db":
+            args.db.parent.mkdir(parents=True, exist_ok=True)
+            with closing(connect(args.db)):
+                pass
+            return 0
         sources, profiles = load_config(args.config, ADAPTERS)
+        if args.command == "api":
+            from cli.api import serve
+
+            serve(args.db, sources, args.port)
+            return 0
         if args.command == "config":
             print(
                 f"Configuração válida. Fontes: {len(sources)}. Perfis: {len(profiles)}."

@@ -375,3 +375,39 @@ def test_model_cannot_override_source_or_priority(scenario, monkeypatch):
     assert saved["score"] == 80 and saved["decision"] == "keep"
     assert state["notify"] == 0
     db.close()
+
+
+def test_pipeline_job_is_available_from_read_only_api(scenario, monkeypatch):
+    from cli.api import FIELDS, application
+    from cli.worker import run_once
+    from tests.test_api import request
+
+    path, source, profile, state = scenario
+    source["name"] = "Fonte Exemplo"
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    tasks_before = [tuple(row) for row in db.execute("SELECT * FROM tasks ORDER BY id")]
+    calls_before = (state["ocr"], state["classify"], state["notify"])
+    db.close()
+    monkeypatch.setattr("cli.api.time.time", lambda: NOW)
+    response = request(application(path, [source]))
+    assert response["status"] == "200 OK"
+    assert len(response["body"]["jobs"]) == 1
+    job = response["body"]["jobs"][0]
+    assert set(job) == set(FIELDS)
+    assert (job["role"], job["employer"], job["city"], job["state"]) == (
+        "Cirurgião-dentista",
+        "Prefeitura Exemplo",
+        "Porto Alegre",
+        "RS",
+    )
+    assert job["source"] == "Fonte Exemplo"
+    assert job["source_url"] == "https://example.org/edital.pdf"
+    assert job["status"] == "open" and job["deadline"] == "2027-01-15"
+    assert isinstance(job["note"], str)
+    db = connect(path)
+    assert [
+        tuple(row) for row in db.execute("SELECT * FROM tasks ORDER BY id")
+    ] == tasks_before
+    assert (state["ocr"], state["classify"], state["notify"]) == calls_before
+    db.close()

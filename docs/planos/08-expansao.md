@@ -17,6 +17,6 @@
 3. Testar paginação, lista vazia, layout quebrado, anexos, nova versão na mesma URL e isolamento de falhas. Executar uma consulta de amostra sem publicar.
 4. Comparar os resultados com a página original. Habilitar uma fonte por vez e acompanhar o impacto em fila, memória, erros e relevância frente ao piloto.
 
-**Saída** — registrar para cada fonte a decisão de ativar, manter pendente ou descartar, com justificativa e evidência. Não ampliar concorrência sem medições. A leitura de vagas nativas do JobOps exige avaliação própria de escopo e recursos.
+**Saída** — registrar para cada fonte a decisão de ativar, manter pendente ou descartar, com justificativa e evidência. Não ampliar concorrência sem medições.
 
 [Voltar ao índice](../../README.md)

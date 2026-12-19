@@ -106,20 +106,20 @@ def select_pages(pages: list[dict], profiles: list[dict]) -> list[dict]:
 def decision_for_score(score, profile):
     if type(score) is not int or not 0 <= score <= 100 or not isinstance(profile, dict):
         raise ValueError("score/profile inválidos")
-    review, imp, notify = (
+    review, keep, notify = (
         profile.get(k)
-        for k in ("review_threshold", "import_threshold", "notify_threshold")
+        for k in ("review_threshold", "keep_threshold", "notify_threshold")
     )
     if (
-        any(type(x) is not int or not 0 <= x <= 100 for x in (review, imp, notify))
-        or not review < imp <= notify
+        any(type(x) is not int or not 0 <= x <= 100 for x in (review, keep, notify))
+        or not review < keep <= notify
     ):
         raise ValueError("limiares inválidos")
     return (
-        "import_and_notify"
+        "notify"
         if score >= notify
-        else "import"
-        if score >= imp
+        else "keep"
+        if score >= keep
         else "review"
         if score >= review
         else "archive"

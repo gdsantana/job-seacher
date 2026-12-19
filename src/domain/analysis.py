@@ -12,7 +12,7 @@ from integrations.delivery import schedule
 from storage import complete, enqueue, transaction
 
 CONTRACT = "opportunities-v1"
-RANK = {"archive": 0, "review": 1, "import": 2, "import_and_notify": 3}
+RANK = {"archive": 0, "review": 1, "keep": 2, "notify": 3}
 
 
 def extract_version(db, task, clock):
@@ -148,7 +148,7 @@ def _record(db, doc, version_id, item, results, analysis_id, now):
     if job["decision"] == "review":
         _review(db, version_id, job["reason"], job_id)
     elif (
-        job["decision"] in ("import", "import_and_notify")
+        job["decision"] == "notify"
         and not db.execute(
             "SELECT 1 FROM reviews WHERE job_id=? AND action IS NULL", (job_id,)
         ).fetchone()

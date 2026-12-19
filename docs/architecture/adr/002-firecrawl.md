@@ -1,6 +1,6 @@
 # 002 · Firecrawl como único motor de coleta web
 
-**Decisão aceita em 18/12/2026.** Aplica-se a todas as fontes e amostras do Job Searcher. A busca nativa do JobOps continua independente.
+**Decisão aceita em 18/12/2026.** Aplica-se a todas as fontes e amostras do Job Searcher.
 
 ## Motivo
 
@@ -10,7 +10,7 @@ Na listagem do Sesc, a leitura direta encontrou zero cartões. Com cinco segundo
 
 - O Firecrawl acessa as URLs, executa JavaScript e devolve o conteúdo. Uma fonte incompatível fica pendente, sem segundo cliente de scraping.
 - O Job Searcher escolhe as fontes, os links e os anexos. Conserva a procedência, processa o material recebido, seleciona trechos e aplica filtros e regras de identidade. Os PDFs originais permitem verificar cada página e executar OCR local.
-- O Hermes interpreta evidências. O coletor valida as respostas e controla revisão, importação e alertas conforme a [decisão sobre o JobOps](001-coletor-independente.md).
+- O Hermes interpreta evidências. O coletor valida as respostas e controla revisão, persistência e alertas conforme a [decisão sobre oportunidades locais](001-oportunidades-locais.md).
 
 ## Consequências
 

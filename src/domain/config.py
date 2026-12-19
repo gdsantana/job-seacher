@@ -38,7 +38,7 @@ _PROFILE_KEYS = {
     "source_ids",
     "weights",
     "review_threshold",
-    "import_threshold",
+    "keep_threshold",
     "notify_threshold",
 }
 _WEIGHTS = {"priority_role", "role", "city", "modality"}
@@ -232,7 +232,7 @@ def load_config(directory, adapters):
             )
         thresholds = [
             profile.get(k)
-            for k in ("review_threshold", "import_threshold", "notify_threshold")
+            for k in ("review_threshold", "keep_threshold", "notify_threshold")
         ]
         if (
             any(type(v) is not int or not 0 <= v <= 100 for v in thresholds)

@@ -25,58 +25,46 @@ def _open_reviews(db, job_id):
     )
 
 
-def _create(db, job_id, job, channel, now):
-    db.execute(
-        "INSERT INTO deliveries(job_id,channel,event,state) VALUES(?,?,'opening','pending') ON CONFLICT(job_id,channel,event) DO NOTHING",
-        (job_id, channel),
-    )
-    delivery = db.execute(
-        "SELECT * FROM deliveries WHERE job_id=? AND channel=? AND event='opening'",
-        (job_id, channel),
-    ).fetchone()
-    if delivery["state"] == "pending":
-        enqueue(
-            db,
-            "deliver",
-            str(delivery["id"]),
-            {"source_id": job["source_id"], "delivery_id": delivery["id"]},
-            now,
-        )
-
-
 def schedule(db, job_id, now):
-    """Schedule a valid opportunity, without duplicating active deliveries."""
+    """Queue one Discord alert per eligible opening."""
     with transaction(db):
         job = _job(db, job_id)
         if _open_reviews(db, job_id):
             raise ValueError("Vaga possui revisão aberta")
-        if job.get("decision") not in ("import", "import_and_notify") or not is_open(
-            job, now
-        ):
+        if job.get("decision") != "notify" or not is_open(job, now):
             return
-        _create(db, job_id, job, "jobops", now)
-        existing = db.execute(
-            "SELECT state FROM deliveries WHERE job_id=? AND channel='jobops' AND event='opening'",
+        db.execute(
+            "INSERT INTO deliveries(job_id,channel,event,state) VALUES(?,'discord','opening','pending') ON CONFLICT(job_id,channel,event) DO NOTHING",
+            (job_id,),
+        )
+        delivery = db.execute(
+            "SELECT id FROM deliveries WHERE job_id=? AND channel='discord' AND event='opening' AND state='pending'",
             (job_id,),
         ).fetchone()
-        if existing["state"] == "confirmed" and job["decision"] == "import_and_notify":
-            _create(db, job_id, job, "discord", now)
+        if delivery:
+            enqueue(
+                db,
+                "deliver",
+                str(delivery["id"]),
+                {"source_id": job["source_id"], "delivery_id": delivery["id"]},
+                now,
+            )
 
 
 def dispatch(db, task, clock, profiles=None):
     """Dispatch a reserved task; missing configuration raises before any write."""
     payload = json.loads(task["payload"])
     delivery = db.execute(
-        "SELECT * FROM deliveries WHERE id=?", (payload["delivery_id"],)
+        "SELECT * FROM deliveries WHERE channel='discord' AND id=?",
+        (payload["delivery_id"],),
     ).fetchone()
     if task["stage"] != "deliver" or delivery is None:
         raise ValueError("Tarefa de entrega inválida")
     job = _job(db, delivery["job_id"])
     if payload["source_id"] != job["source_id"] or task["key"] != str(delivery["id"]):
         raise ValueError("Tarefa de entrega inválida")
-    env = "JOBOPS_URL" if delivery["channel"] == "jobops" else "DISCORD_WEBHOOK_URL"
-    if not os.environ.get(env, "").strip():
-        raise ValueError("Configuração ausente: " + env)
+    if not os.environ.get("DISCORD_WEBHOOK_URL", "").strip():
+        raise ValueError("Configuração ausente: DISCORD_WEBHOOK_URL")
     now = clock()
     with transaction(db):
         job = _job(db, delivery["job_id"])
@@ -118,20 +106,10 @@ def dispatch(db, task, clock, profiles=None):
             )
             return
         valid = (
-            job.get("decision") in ("import", "import_and_notify")
+            job.get("decision") == "notify"
             and is_open(job, now)
             and not _open_reviews(db, delivery["job_id"])
         )
-        if delivery["channel"] == "discord":
-            valid = (
-                valid
-                and job["decision"] == "import_and_notify"
-                and db.execute(
-                    "SELECT 1 FROM deliveries WHERE job_id=? AND channel='jobops' AND event='opening' AND state='confirmed'",
-                    (delivery["job_id"],),
-                ).fetchone()
-                is not None
-            )
         current = db.execute(
             "SELECT state FROM deliveries WHERE id=?", (delivery["id"],)
         ).fetchone()["state"]
@@ -150,11 +128,7 @@ def dispatch(db, task, clock, profiles=None):
             (delivery["id"],),
         )
     try:
-        reference = (
-            integrations.import_job(job)
-            if delivery["channel"] == "jobops"
-            else integrations.notify(job)
-        )
+        reference = integrations.notify(job)
         if not isinstance(reference, str) or not reference.strip():
             raise integrations.UncertainError("Resposta sem identificação")
     except integrations.UncertainError:
@@ -195,10 +169,6 @@ def dispatch(db, task, clock, profiles=None):
             "UPDATE deliveries SET state='confirmed',remote_reference=?,reason=NULL WHERE id=?",
             (reference, delivery["id"]),
         )
-        if delivery["channel"] == "jobops" and not _open_reviews(
-            db, delivery["job_id"]
-        ):
-            schedule(db, delivery["job_id"], now)
 
 
 def _uncertain(db, task, now):
@@ -225,7 +195,7 @@ def reconcile_delivery(db, delivery_id, now, reference, author, reason):
         raise ValueError("Referência inválida")
     with transaction(db):
         delivery = db.execute(
-            "SELECT * FROM deliveries WHERE id=?", (delivery_id,)
+            "SELECT * FROM deliveries WHERE channel='discord' AND id=?", (delivery_id,)
         ).fetchone()
         if delivery is None or delivery["state"] not in ("uncertain", "sending"):
             raise ValueError("Entrega não está incerta")
@@ -244,9 +214,3 @@ def reconcile_delivery(db, delivery_id, now, reference, author, reason):
             "INSERT INTO reviews(job_id,reason,author,action,acted_at) VALUES(?,?,?,'reconcile',?)",
             (delivery["job_id"], reason, author, now),
         )
-        if (
-            reference
-            and delivery["channel"] == "jobops"
-            and not _open_reviews(db, delivery["job_id"])
-        ):
-            schedule(db, delivery["job_id"], now)

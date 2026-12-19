@@ -9,5 +9,5 @@ profiles:
     source_ids: []
     weights: {priority_role: 50, role: 35, city: 30, modality: 20}
     review_threshold: 40
-    import_threshold: 60
+    keep_threshold: 60
     notify_threshold: 85

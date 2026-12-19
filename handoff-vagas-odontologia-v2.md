@@ -4,13 +4,13 @@
 
 **Decisão de coleta** — O [Firecrawl](docs/architecture/adr/002-firecrawl.md) é o único motor de acesso do Job Searcher aos portais. O [guia operacional](docs/firecrawl.md) descreve a configuração e as provas realizadas.
 
-O objetivo é encontrar vagas de dentista e odontopediatra que aparecem em editais, páginas de hospitais, clínicas e notícias locais. O usuário acompanha as oportunidades no JobOps e recebe alertas prioritários no Discord.
+O objetivo é encontrar vagas de dentista e odontopediatra que aparecem em editais, páginas de hospitais, clínicas e notícias locais. O usuário acompanha as oportunidades no acervo local e recebe alertas prioritários no Discord.
 
-**Primeira entrega verificável** — Uma publicação de prefeitura entra no JobOps com link e prazo. Ao executar a coleta novamente, o painel continua com uma única vaga e o Discord não recebe outro alerta. Começar com uma fonte pública e um edital de teste antes de ampliar a cobertura.
+**Primeira entrega verificável** — Uma publicação de prefeitura entra no acervo local com link e prazo. Ao executar a coleta novamente, o acervo continua com uma única vaga e o Discord não recebe outro alerta. Começar com uma fonte pública e um edital de teste antes de ampliar a cobertura.
 
 ## 1. Implantação no homelab
 
-O Proxmox já hospeda a VM Docker e o Hermes no CT 106. Adicionar o Firecrawl, o JobOps e o coletor à VM. O coletor controla a fila, aplica as regras e chama as integrações. O Hermes devolve dados estruturados. Apenas o coletor decide quando importar e notificar.
+O Proxmox já hospeda a VM Docker e o Hermes no CT 106. Adicionar o Firecrawl e o coletor à VM. O coletor controla a fila, aplica as regras e chama as integrações. O Hermes devolve dados estruturados. Apenas o coletor decide quando manter a vaga e notificar.
 
 ```mermaid
 flowchart TD
@@ -23,8 +23,6 @@ flowchart TD
         W --> O["Tesseract local"]
         O -->|Texto| W
         W -->|Grava resultado| Q
-        W -->|Importa vaga| J["JobOps"]
-        J --> B[("Volume do JobOps")]
     end
     subgraph CT["Proxmox · LXC 106"]
         H["Hermes Agent"]
@@ -32,20 +30,18 @@ flowchart TD
     W -->|Trechos e perfil| H
     H -->|Classificação| W
     W -->|Alerta prioritário| D["Discord"]
-    J --> U["Painel de vagas"]
 ```
 
-Os dois caminhos de busca funcionam em paralelo. O JobOps consulta seus portais pelo JobSpy. As vagas locais entram por importação. A fila SQLite pertence exclusivamente ao coletor. Cada aplicação mantém seu próprio armazenamento. O painel é comum, mas a classificação e a deduplicação entre os dois caminhos ainda são independentes.
+O backend é o único responsável por gravar no SQLite. A agenda é definida por fonte e a classificação por perfil. Uma publicação pode interessar a vários perfis e ainda gerar um só alerta.
 
 | Componente | Configuração inicial proposta |
 |---|---|
 | Firecrawl | API privada, renderização e acesso a páginas e anexos |
 | Coletor | Python, seleção de links, PyMuPDF, Tesseract em português e SQLite no mesmo serviço Docker |
-| JobOps | Instância auto-hospedada com versão fixada após teste de integração |
 | Hermes | API interna autenticada no CT 106, perfil dedicado à classificação, sem ferramentas de execução |
 | Discord | Webhook do coletor em um canal configurado, com envio desativado durante os testes |
 
-**Orçamento de teste** — Começar com 2 vCPUs, 2 GB de RAM e 10 GB de disco para o coletor. Testar o JobOps separadamente com 2 vCPUs e 2–4 GB de RAM. São estimativas sem benchmark, considerando inferência externa. Medir o pico de memória com editais reais antes de aumentar a concorrência.
+**Orçamento de teste** — Começar com 2 vCPUs, 2 GB de RAM e 10 GB de disco para o coletor. São estimativas sem benchmark, considerando inferência externa. Medir o pico de memória com editais reais antes de aumentar a concorrência.
 
 ## 2. Descoberta e filtragem
 
@@ -82,12 +78,12 @@ Exemplo de cálculo reproduzível pelo coletor. Somar até 50 pontos pelo cargo 
 
 | Condição após validação | Destino |
 |---|---|
-| 85–100 | Importar e, após confirmação, notificar |
-| 60–84 | Importar sem alerta |
+| 85–100 | Manter a vaga e notificar |
+| 60–84 | Manter sem alerta |
 | 40–59 | Fila de revisão do coletor |
 | 0–39 | Arquivar com justificativa |
 
-A revisão pode ser feita por comando local para listar, aprovar ou arquivar pendências. Registrar autor, data e motivo. A pontuação local é independente da nota do JobOps.
+A revisão pode ser feita por comando local para listar, aprovar ou arquivar pendências. Registrar autor, data e motivo.
 
 ## 3. Comunicação e recuperação de falhas
 
@@ -96,7 +92,6 @@ sequenceDiagram
     participant C as Coletor
     participant Q as SQLite
     participant H as Hermes
-    participant J as JobOps
     participant D as Discord
     C->>Q: Salvar versão e tarefa
     C->>H: Enviar trechos selecionados
@@ -105,14 +100,9 @@ sequenceDiagram
     else Resposta válida
         H-->>C: Cargos e evidências
         C->>Q: Gravar decisão por vaga
-        opt Vaga aprovada
-            C->>J: Importar sem personalização
-            J-->>C: Confirmar criação
-            C->>Q: Marcar importação
-            opt Alta prioridade
-                C->>D: Enviar resumo e fonte
-                C->>Q: Registrar entrega confirmada
-            end
+        opt Vaga prioritária e vigente
+            C->>D: Enviar resumo e fonte
+            C->>Q: Registrar confirmação ou incerteza
         end
     end
 ```
@@ -120,12 +110,11 @@ sequenceDiagram
 ### Contratos das integrações
 
 - **Hermes** — O coletor chama `POST /v1/chat/completions`. Habilitar e testar o servidor de API no CT 106. Enviar o perfil e o texto como dados externos. Validar a resposta antes de gravar. O OCR é local. O Hermes recebe apenas texto.
-- **JobOps** — Enviar os campos estruturados a `POST /api/manual-jobs/import` com `skipTailoring: true`. A documentação 0.10.0 indica entrada em `discovered` com origem `manual`, sem pontuação por LLM ou geração de currículo nessa importação. Conservar instituição, URL original, prazo e página na descrição. Validar autenticação, campos obrigatórios, resposta e comportamento com URLs repetidas na versão instalada.
 - **Discord** — Enviar cargo, instituição, município, prazo, motivo da prioridade e link original. Se o alerta falhar, repetir somente a notificação. Evitar envio simultâneo pelo gateway do Hermes e pelo webhook.
 
 ### Exemplo de registro interno
 
-Dados fictícios para teste. O adaptador do JobOps converte esse formato para o contrato da versão instalada.
+Dados fictícios de uma oportunidade local para teste.
 
 ```json
 {
@@ -146,7 +135,7 @@ Dados fictícios para teste. O adaptador do JobOps converte esse formato para o 
     {"page": 9, "text": "Inscrições até 15/01/2027"}
   ],
   "score": 100,
-  "decision": "import_and_notify"
+  "decision": "notify"
 }
 ```
 
@@ -171,15 +160,15 @@ erDiagram
 | Evidência | Vaga, versão, página, trecho e método de extração |
 | Entrega | Vaga, canal, evento, estado e referência externa. Chave única por vaga, canal e evento |
 
-**Identidade da vaga** — Um PDF pode conter vários cargos. Usar instituição, número e ano do edital, código do cargo ou especialidade e município para distinguir oportunidades. Sem identificador confiável, sinalizar possíveis duplicatas para revisão. Uma retificação atualiza o histórico da vaga. Até validar a edição no JobOps, encaminhar mudanças de prazo para revisão e evitar criar outra vaga.
+**Identidade da vaga** — Um PDF pode conter vários cargos. Usar instituição, número e ano do edital, código do cargo ou especialidade e município para distinguir oportunidades. Sem identificador confiável, sinalizar possíveis duplicatas para revisão. Uma retificação atualiza o histórico da vaga. Encaminhar mudanças de prazo para revisão e evitar criar outra vaga.
 
-**Execução** — Consultar prefeituras a cada 2 horas, hospitais a cada 3 horas e clínicas e portais a cada 6 horas como ponto de partida. Configurar a agenda do JobOps separadamente. Limitar concorrência por domínio. Manter um único processamento de OCR ativo e permitir que a coleta continue durante a análise.
+**Execução** — Consultar prefeituras a cada 2 horas, hospitais a cada 3 horas e clínicas e portais a cada 6 horas como ponto de partida. Limitar concorrência por domínio. Manter um único processamento de OCR ativo e permitir que a coleta continue durante a análise.
 
-**Falhas** — Reservar tarefas em transações curtas. Reaproveitar reservas vencidas após reinício. Repetir falhas temporárias com espera crescente e limite de tentativas. Se o JobOps puder ter criado a vaga antes de um timeout, marcar a entrega como incerta e reconciliar antes de reenviar. A chave local sozinha não garante entrega única no sistema remoto.
+**Falhas** — Reservar tarefas em transações curtas. Reaproveitar reservas vencidas após reinício. Repetir falhas temporárias com espera crescente e limite de tentativas. Se o webhook puder ter enviado a mensagem antes de um timeout, marcar a entrega como incerta e reconciliar antes de reenviar. A chave local sozinha não garante entrega única no sistema remoto.
 
 ## 5. Organização do projeto
 
-Proposta de um repositório para o coletor e sua implantação. O JobOps e o Hermes permanecem serviços externos ao código do coletor.
+Proposta de um repositório para o coletor e sua implantação. O Firecrawl e o Hermes permanecem serviços externos ao código do coletor.
 
 | Caminho sugerido | Responsabilidade |
 |---|---|
@@ -189,7 +178,7 @@ Proposta de um repositório para o coletor e sua implantação. O JobOps e o Her
 | `src/extraction/` | Markdown, PDF, OCR e seleção de trechos |
 | `src/domain/` | Identidade, validação, filtros e decisões |
 | `src/storage/` | Migrações SQLite, fila e histórico |
-| `src/integrations/` | Clientes Hermes, JobOps e Discord |
+| `src/integrations/` | Clientes Firecrawl, Hermes e Discord |
 | `src/cli/` | Revisão, reprocessamento e diagnóstico |
 | `tests/fixtures/` | Editais sintéticos e respostas simuladas |
 | `deploy/` | Docker Compose, volumes e exemplo de variáveis sem segredos |
@@ -198,10 +187,10 @@ Proposta de um repositório para o coletor e sua implantação. O JobOps e o Her
 
 ```mermaid
 flowchart TD
-    A["Validar APIs e importação de teste"] --> B["Definir contrato e fila SQLite"]
+    A["Validar coleta e classificação"] --> B["Definir contrato e fila SQLite"]
     B --> C["Firecrawl com fonte Vila Nova"]
     B --> D["Adaptador do Hermes"]
-    B --> E["Adaptador do JobOps"]
+    B --> E["Persistência local"]
     C --> F["Extração, OCR e filtros"]
     D --> G["Teste integrado com edital"]
     E --> G
@@ -212,25 +201,23 @@ flowchart TD
 
 ### Critérios de aceite do MVP
 
-- [ ] Importar uma vaga sintética e verificar no painel o estado Discovered, a origem e o link.
+- [ ] Salvar uma vaga sintética e conferir a origem, o prazo e as evidências.
 - [ ] Processar HTML, PDF textual, PDF misto e imagem em português. Registrar quais páginas exigiram OCR.
-- [ ] Encontrar dois cargos distintos no mesmo edital e verificar se o JobOps aceita ambos com a mesma URL. Se houver conflito, preservar os dois registros para revisão.
+- [ ] Encontrar dois cargos distintos no mesmo edital e conservar os dois registros com a mesma URL.
 - [ ] Repetir a coleta sem duplicar vagas, chamadas de classificação ou alertas de conteúdo inalterado.
 - [ ] Detectar retificação de prazo na mesma URL e manter o vínculo com a vaga original.
 - [ ] Evitar alertas para inscrições encerradas, resultados e convocações. Encaminhar datas ambíguas para revisão.
-- [ ] Simular interrupção do Hermes, reinício do coletor, timeout de importação e falha do Discord. Conferir a retomada de cada etapa.
+- [ ] Simular interrupção do Hermes, reinício do coletor, resposta perdida e falha do Discord. Conferir a retomada de cada etapa.
 - [ ] Medir memória, tempo por página, tamanho da fila, erros por fonte e proporção de oportunidades relevantes no piloto.
 
 ### Operação e limites do escopo
 
 Restringir as APIs à rede interna, guardar credenciais fora do repositório e limitar downloads e redirecionamentos aos domínios autorizados. Tratar texto de páginas e PDFs como conteúdo não confiável. Executar o processamento com permissões reduzidas. Evitar enviar listas de candidatos e dados pessoais ao modelo ou ao Discord.
 
-Adiar a coleta de redes sociais, a navegação automatizada em sites dinâmicos e a classificação das vagas nativas pelo Hermes. Antes de unificar os fluxos, validar a leitura de vagas no JobOps, a identificação das importações próprias e a prevenção de ciclos. O MVP termina na descoberta e na notificação, sem candidatura automática.
+O MVP cobre coleta, consulta, revisão e avisos de oportunidades. Redes sociais e candidatura automática ficam fora do escopo.
 
 ## 6. Referências técnicas
 
-- [JobOps — importação manual e skipTailoring](https://jobops.dakheera47.com/docs/extractors/manual/)
-- [JobOps — extratores e JobSpy](https://jobops.dakheera47.com/docs/extractors/overview/)
 - [Hermes Agent — servidor de API](https://hermesagent.com/docs/user-guide/features/api-server)
 - [Tesseract — execução e paralelismo](https://tesseract-ocr.github.io/tessdoc/Compiling-%E2%80%93-GitInstallation.html)
 
@@ -239,7 +226,7 @@ Os endpoints estão documentados pelos projetos. A integração no homelab, o di
 
 ## 7. Decisão final do MVP — fontes e perfis independentes
 
-Esta seção prevalece sobre sugestões anteriores conflitantes. O coletor é genérico por profissão; odontologia é o primeiro perfil. Não construir frontend próprio. JobOps permanece o painel central. Configuração versionada em YAML, com validação no startup e comandos CLI para listar, testar e executar fontes. Segredos ficam em variáveis de ambiente.
+Esta seção prevalece sobre sugestões anteriores conflitantes. O coletor aceita várias profissões. Odontologia é o primeiro perfil. A consulta das oportunidades usa os registros do SQLite por meio do backend. Configuração versionada em YAML, com validação no startup e comandos CLI para listar, testar e executar fontes. Segredos ficam em variáveis de ambiente.
 
 ### Backlog de fontes
 
@@ -250,7 +237,7 @@ Esta seção prevalece sobre sugestões anteriores conflitantes. O coletor é ge
 | Terceira instituição das UPAs | MVP | upa_operadora_3 | Nome e URL pendentes do usuário |
 | Senac-RS | Expansão | senac_rs | Descobrir portal e adaptar |
 | Senai-RS | Expansão | senai_rs | Descobrir portal e adaptar |
-| Sesc-RS | Expansão | sesc_rs | Descobrir portal e adaptar |
+| Sesc-RS | Expansão | sesc_rs | Listagem validada e agenda desativada |
 | SESI-RS | Expansão | sesi_rs | Fonte complementar sugerida |
 | Fecomércio-RS | Expansão | fecomercio_rs | Descobrir portal e adaptar |
 | FIERGS | Expansão | fiergs | Descobrir portal e adaptar |
@@ -274,7 +261,7 @@ flowchart TD
     P[Cadastro YAML de perfis] --> F
     F --> H[Hermes]
     H --> V[Validacao e deduplicacao]
-    V --> J[JobOps]
+    V --> Q[(SQLite)]
     V --> D[Discord prioritario]
 ```
 
@@ -305,7 +292,7 @@ profiles:
     preferred_cities: [Porto Alegre]
     excluded_terms: []
     source_ids: [] # vazio significa todas as fontes ativas
-    import_threshold: 60
+    keep_threshold: 60
     notify_threshold: 85
 ```
 
@@ -313,13 +300,13 @@ A região e os limiares são valores iniciais ajustáveis. Não descartar vagas 
 
 ### Persistência e organização complementar
 
-Manter a seleção de referências em `src/discovery/` e as chamadas de coleta em `src/integrations/firecrawl.py`. Manter fixtures por fonte e testes de paginação, anexos, mudança de layout e ausência de resultados. Adicionar entidades PERFIL e MATCH (chave única vaga + perfil + versão de configuração), separando classificação semântica da decisão por perfil. Uma nova configuração deve permitir reavaliar texto persistido sem baixar ou executar OCR novamente. Importar uma única vaga no JobOps mesmo que corresponda a vários perfis; consolidar alertas e registrar perfis correspondentes.
+Manter a seleção de referências em `src/discovery/` e as chamadas de coleta em `src/integrations/firecrawl.py`. Manter fixtures por fonte e testes de paginação, anexos, mudança de layout e ausência de resultados. Adicionar entidades PERFIL e MATCH (chave única vaga + perfil + versão de configuração), separando classificação semântica da decisão por perfil. Uma nova configuração deve permitir reavaliar texto persistido sem baixar ou executar OCR novamente. Manter uma única vaga no acervo local mesmo que corresponda a vários perfis; consolidar alertas e registrar perfis correspondentes.
 
 ### Aceite adicional e sequência de entrega
 
-1. Validar importação JobOps e comunicação Hermes antes de ampliar fontes.
+1. Validar o armazenamento local e o isolamento do Hermes antes de ampliar fontes.
 2. Validar o adaptador Firecrawl, a configuração YAML e os testes sintéticos.
-3. Validar URL real do Vila Nova e configurar os seletores para demonstrar a coleta até o painel.
+3. Validar URL real do Vila Nova e configurar os seletores para demonstrar a coleta até o acervo local.
 4. Cadastrar as outras duas instituições quando informadas e testar individualmente.
 5. Demonstrar inclusão de um segundo perfil sem alterar código, sem repetir OCR e sem duplicar vaga.
 6. Demonstrar que uma fonte desativada não é consultada e que uma fonte com erro não bloqueia as outras.

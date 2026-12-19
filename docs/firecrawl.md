@@ -25,7 +25,7 @@ uv run --frozen job-searcher sources test prefeitura_poa
 uv run --frozen job-searcher sources test sesc_rs
 ```
 
-Os testes de fonte mostram referências da listagem e dispensam Hermes, JobOps e Discord. Não alteram a fila. Na sessão de 18/12/2026 a Prefeitura retornou 23 referências a PDFs, incluindo anexos. O seletor do Sesc encontrou 16 anúncios no estado, oito deles em Porto Alegre.
+Os testes de fonte mostram referências da listagem e dispensam Hermes e Discord. Não alteram a fila. Na sessão de 18/12/2026 a Prefeitura retornou 23 referências a PDFs, incluindo anexos. O seletor do Sesc encontrou 16 anúncios no estado, oito deles em Porto Alegre.
 
 ## Migrar fontes e executar em Docker
 

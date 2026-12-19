@@ -99,11 +99,11 @@ def main(argv=None):
 
                 recover_expired(db, time.time())
                 for stage, state, total in db.execute(
-                    "SELECT stage,state,count(*) FROM tasks GROUP BY stage,state ORDER BY stage,state"
+                    "SELECT stage,state,count(*) FROM tasks WHERE stage!='deliver' OR key IN (SELECT CAST(id AS TEXT) FROM deliveries WHERE channel='discord') GROUP BY stage,state ORDER BY stage,state"
                 ):
                     print("tasks", stage, state, total)
                 for channel, state, total in db.execute(
-                    "SELECT channel,state,count(*) FROM deliveries GROUP BY channel,state ORDER BY channel,state"
+                    "SELECT channel,state,count(*) FROM deliveries WHERE channel='discord' GROUP BY channel,state ORDER BY channel,state"
                 ):
                     print("deliveries", channel, state, total)
                 print(

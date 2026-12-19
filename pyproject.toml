@@ -1,7 +1,7 @@
 [project]
 name = "job-searcher"
 version = "0.1.0"
-description = "Coleta de oportunidades públicas para o JobOps"
+description = "Coleta de oportunidades públicas de emprego"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.13,<5",

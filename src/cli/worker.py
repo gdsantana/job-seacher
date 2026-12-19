@@ -54,11 +54,7 @@ def drain(db, sources, profiles, clock, *, stages=None):
     stages = list(
         stages if stages is not None else ("fetch", "extract", "analyze", "deliver")
     )
-    channels = []
-    if all(os.getenv(k) for k in ("JOBOPS_URL", "JOBOPS_USER", "JOBOPS_PASSWORD")):
-        channels.append("jobops")
-    if os.getenv("DISCORD_WEBHOOK_URL"):
-        channels.append("discord")
+    channels = ["discord"] if os.getenv("DISCORD_WEBHOOK_URL", "").strip() else []
     if "analyze" in stages and not all(
         os.getenv(k) for k in ("HERMES_URL", "HERMES_MODEL", "HERMES_KEY")
     ):

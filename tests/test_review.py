@@ -29,7 +29,7 @@ def db(tmp_path):
     return db
 
 
-def test_approval_preserves_reason_and_schedules(db):
+def test_approval_preserves_reason_and_stays_local(db):
     item = list_pending(db)[0]
     assert item["origin"] == "https://example.org/vaga"
     assert "teste@example.org" not in item["reason"]
@@ -41,9 +41,9 @@ def test_approval_preserves_reason_and_schedules(db):
     )
     assert (
         json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])["decision"]
-        == "import"
+        == "keep"
     )
-    assert db.execute("SELECT channel FROM deliveries").fetchone()[0] == "jobops"
+    assert db.execute("SELECT count(*) FROM deliveries").fetchone()[0] == 0
 
 
 def test_refuses_ineligible_and_open_conflicts(db):
@@ -85,7 +85,7 @@ def test_pending_evidence_sources_and_delivery(db):
     )
     db.execute("INSERT INTO reviews(evidence_id,reason) VALUES(2,'Falha na leitura')")
     db.execute(
-        "INSERT INTO deliveries(job_id,channel,event,state,reason) VALUES(1,'jobops','opening','uncertain','sem resposta')"
+        "INSERT INTO deliveries(job_id,channel,event,state,reason) VALUES(1,'discord','opening','uncertain','sem resposta')"
     )
     db.execute(
         "INSERT INTO tasks(stage,key,payload,state,next_run,created_at,updated_at,last_error) VALUES('deliver','1','{}','review',0,0,0,'ValueError')"
@@ -97,13 +97,15 @@ def test_pending_evidence_sources_and_delivery(db):
     first = items[0]
     assert first["evidence"][0]["page"] == 4
     assert "teste@example.org" not in first["evidence"][0]["excerpt"]
-    assert first["deliveries"] == [{"id": 1, "channel": "jobops", "state": "uncertain"}]
+    assert first["deliveries"] == [
+        {"id": 1, "channel": "discord", "state": "uncertain"}
+    ]
     assert items[1]["origin"] == "https://example.org/doc"
     assert items[1]["evidence"][0]["page"] == 9
     (task,) = [i for i in items if i["type"] == "task"]
     assert task["source_id"] == "s" and task["diagnostic"] == "TimeoutError"
     (delivery,) = [i for i in items if i["type"] == "delivery"]
-    assert delivery["channel"] == "jobops" and delivery["state"] == "uncertain"
+    assert delivery["channel"] == "discord" and delivery["state"] == "uncertain"
 
 
 def test_approval_uses_configured_eligibility_not_fixed_threshold(db):
@@ -113,7 +115,7 @@ def test_approval_uses_configured_eligibility_not_fixed_threshold(db):
     resolve(db, 1, "approve", "Operador", "Verificado", 1)
     assert (
         json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])["decision"]
-        == "import"
+        == "keep"
     )
 
 

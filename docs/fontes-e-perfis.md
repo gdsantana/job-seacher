@@ -62,13 +62,13 @@ profiles:
     source_ids: []
     weights: {priority_role: 50, role: 35, city: 30, modality: 20}
     review_threshold: 40
-    import_threshold: 60
+    keep_threshold: 60
     notify_threshold: 85
 ```
 
 - `source_ids: []` abrange todas as fontes ativas. Uma lista preenchida restringe o perfil aos IDs conhecidos e ativos nela. Um perfil desativado não participa da decisão.
 - `accepted_modalities: []` sinaliza preferência pendente. Confirmar o significado de modalidade e os valores aceitos com o usuário. Enquanto faltar região ou modalidade, reter oportunidades plausíveis para revisão. Para o teste fictício, usar `preferred_cities: [Porto Alegre]` e `accepted_modalities: [presencial]`.
-- Exigir ID único, termos de busca, pesos não negativos com máximo total de 100 e `0 <= review_threshold < import_threshold <= notify_threshold <= 100`. A pontuação de cargo usa apenas um dos dois pesos. Versionar a configuração efetiva por perfil.
+- Exigir ID único, termos de busca, pesos não negativos com máximo total de 100 e `0 <= review_threshold < keep_threshold <= notify_threshold <= 100`. A pontuação de cargo usa apenas um dos dois pesos. Versionar a configuração efetiva por perfil.
 - Para incluir outro perfil, copiar a estrutura com novo ID e critérios, validar e reavaliar as versões persistidas. Exemplo de teste de sobreposição — um segundo perfil com `keywords: [odontopediatra, odontopediatria]` também encontra a oportunidade do edital 42/2026.
 
 ## CLI

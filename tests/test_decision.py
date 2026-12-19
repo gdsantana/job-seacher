@@ -13,7 +13,7 @@ PROFILE = {
     "excluded_terms": [],
     "weights": {"priority_role": 50, "role": 35, "city": 30, "modality": 20},
     "review_threshold": 40,
-    "import_threshold": 60,
+    "keep_threshold": 60,
     "notify_threshold": 85,
 }
 PAGES = [
@@ -65,7 +65,7 @@ def test_zero_is_a_valid_html_page_number():
 
 def test_decide_scores_and_identity_includes_specialty():
     result = decide(JOB, PROFILE, PAGES[:3], NOW)
-    assert (result["decision"], result["score"]) == ("import_and_notify", 100)
+    assert (result["decision"], result["score"]) == ("notify", 100)
     assert len(result["identity_key"]) == 64
     revised_pages = [
         *PAGES[:1],
@@ -94,9 +94,9 @@ def test_decide_scores_and_identity_includes_specialty():
         (39, "archive"),
         (40, "review"),
         (59, "review"),
-        (60, "import"),
-        (84, "import"),
-        (85, "import_and_notify"),
+        (60, "keep"),
+        (84, "keep"),
+        (85, "notify"),
     ],
 )
 def test_decision_score_boundaries(score, expected):

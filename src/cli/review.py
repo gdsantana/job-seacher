@@ -6,7 +6,6 @@ import re
 from urllib.parse import urlsplit, urlunsplit
 
 from domain.decision import is_open
-from integrations.delivery import schedule
 from storage import transaction
 
 
@@ -54,7 +53,7 @@ def _deliveries(db, job_id):
     return [
         dict(row)
         for row in db.execute(
-            "SELECT id,channel,state FROM deliveries WHERE job_id=? ORDER BY id",
+            "SELECT id,channel,state FROM deliveries WHERE channel='discord' AND job_id=? ORDER BY id",
             (job_id,),
         )
     ]
@@ -111,7 +110,7 @@ def list_pending(db):
             }
         )
     for row in db.execute(
-        "SELECT d.id,d.job_id,d.channel,d.state,d.reason,j.data FROM deliveries d JOIN jobs j ON j.id=d.job_id WHERE d.state IN ('review','uncertain','sending') ORDER BY d.id"
+        "SELECT d.id,d.job_id,d.channel,d.state,d.reason,j.data FROM deliveries d JOIN jobs j ON j.id=d.job_id WHERE d.channel='discord' AND d.state IN ('review','uncertain','sending') ORDER BY d.id"
     ):
         role, origin = _details(row["data"])
         result.append(
@@ -167,11 +166,11 @@ def resolve(db, review_id, action, author, reason, now):
             ).fetchone():
                 raise ValueError("Vaga possui outras revisões abertas")
             if db.execute(
-                "SELECT 1 FROM deliveries WHERE job_id=? AND state IN ('review','uncertain','sending')",
+                "SELECT 1 FROM deliveries WHERE channel='discord' AND job_id=? AND state IN ('review','uncertain','sending')",
                 (row["job_id"],),
             ).fetchone():
                 raise ValueError("Vaga possui entrega pendente de reconciliação")
-            job["decision"] = "import"
+            job["decision"] = "keep"
         else:
             job["decision"] = "archive"
         db.execute(
@@ -182,5 +181,3 @@ def resolve(db, review_id, action, author, reason, now):
             "UPDATE reviews SET author=?,resolution=?,action=?,acted_at=? WHERE id=?",
             (author.strip(), reason.strip(), action, now, review_id),
         )
-        if action == "approve":
-            schedule(db, row["job_id"], now)

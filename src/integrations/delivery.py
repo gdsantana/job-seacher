@@ -6,6 +6,7 @@ import os
 
 import integrations
 from domain.config import active_profiles, profile_version
+from domain.dashboard import _url
 from domain.decision import is_open
 from storage import complete, enqueue, fail, mark_sending, reconcile, transaction
 
@@ -103,7 +104,7 @@ def schedule(db, job_id, now, *, approved_data=None, approved_profiles=None):
         return False
 
 
-def dispatch(db, task, clock, profiles=None):
+def dispatch(db, task, clock, profiles=None, source=None):
     """Dispatch a reserved task; missing configuration raises before any write."""
     payload = json.loads(task["payload"])
     delivery = db.execute(
@@ -133,6 +134,17 @@ def dispatch(db, task, clock, profiles=None):
             complete(db, task, now)
             db.execute(
                 "UPDATE deliveries SET state='review',reason='Perfis indisponíveis' WHERE id=?",
+                (delivery["id"],),
+            )
+            return
+        if (
+            "approved_hash" in payload
+            and source is not None
+            and _url(job.get("source_url"), source.get("allowed_domains", [])) is None
+        ):
+            complete(db, task, now)
+            db.execute(
+                "UPDATE deliveries SET state='review',reason='Domínio da vaga não permitido' WHERE id=?",
                 (delivery["id"],),
             )
             return

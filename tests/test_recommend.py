@@ -220,6 +220,39 @@ def test_queued_offline_delivery_sent_once(ranking, monkeypatch):
     assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 1
 
 
+def test_worker_revalidates_explicit_delivery_against_current_source(
+    ranking, monkeypatch
+):
+    import time
+
+    from cli.worker import drain
+
+    path, db, sources, profiles, _ = ranking
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://example.org/webhook")
+    sent = []
+    monkeypatch.setattr(
+        integrations, "notify", lambda job: sent.append(job["role"]) or "remote"
+    )
+    assert run(path, sources, profiles, "p", queue_discord=True) == 0
+
+    sources[0]["allowed_domains"] = ["other.org"]
+    drain(db, sources, profiles, time.time, stages=["deliver"])
+    assert sent == []
+    assert db.execute("SELECT state, attempts FROM deliveries").fetchone()[:] == (
+        "review",
+        0,
+    )
+
+    sources[0]["allowed_domains"] = ["example.org"]
+    assert run(path, sources, profiles, "p", queue_discord=True) == 0
+    drain(db, sources, profiles, time.time, stages=["deliver"])
+    assert sent == ["Dentista"]
+    assert db.execute("SELECT state, attempts FROM deliveries").fetchone()[:] == (
+        "confirmed",
+        1,
+    )
+
+
 def test_real_client_payload_and_untrusted_response(ranking, monkeypatch):
     path, _, sources, profiles, _ = ranking
     monkeypatch.undo()

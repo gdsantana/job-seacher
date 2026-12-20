@@ -35,6 +35,7 @@ A projeção lê vagas estruturadas do fluxo de análise e da ingestão offline 
 
 ## 9.5 · Publicar na rede privada
 
+- [x] Documentar o fluxo de Release Please, publicação de imagens e instalação inicial no homelab em [deploy](../deploy.md). A documentação não comprova implantação remota.
 - [ ] Servir o build estático e encaminhar apenas `/api/` ao serviço Python. Definir autenticação e testar ausência de acesso público ou de segredos nos arquivos gerados.
 - [ ] Conferir reinício dos serviços, consulta simultânea à coleta e recuperação do volume. Registrar o procedimento em [retomada](../retomada.md).
 

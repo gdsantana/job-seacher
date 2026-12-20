@@ -12,6 +12,8 @@ A validação offline das amostras foi feita em SQLite v2 e v3. Com `--all-roles
 
 O [dashboard](dashboard.md) consulta o SQLite por uma API local em processo separado. A amostra é explícita e independente do banco. A validação local anterior usou três vagas sintéticas em SQLite temporário e cobriu reinício, atualização externa, recuperação de rede, teclado, foco, larguras de 320, 390 e 844 px e fuso de Tóquio. Ainda faltam implantação privada, leitor de tela e rotação física.
 
+O procedimento de publicação e instalação privada está em [deploy](deploy.md). Os ensaios locais de Nginx, API, collector, instalação e atualização passaram com imagens locais e downloads simulados. Não houve release no GitHub, execução na VM ou validação do proxy privado. O dashboard ainda não está publicado na rede privada.
+
 ## Validação de ingestão com Firecrawl local
 
 As fases 2 e 3 foram exercitadas com Firecrawl local e SQLite temporário isolado por ciclo, sem alterar o YAML distribuído. A Gupy retornou duas vagas de Dentista, Protesista e Avaliador, ambas a conferir. O Sesc com perfil de odontologia retornou zero. Com filtro temporário `auxiliar administrativo i`, retornou uma vaga a conferir. A Prefeitura, com o par de PDFs 044 e 048 do CP 871, retornou uma oportunidade encerrada.

@@ -2,11 +2,17 @@
 
 [Índice](../README.md) · [Base do coletor](planos/02-base.md) · [Testes de retomada](planos/06-alertas.md)
 
-O SQLite é privado do coletor e reside em volume persistente. Abaixo estão as responsabilidades lógicas para orientar as migrações. O esquema físico e os nomes de estados são propostas.
+O SQLite é privado do coletor e reside em volume persistente. O schema implementado está na versão 3. `init-db` migra bancos v1 e v2, inclusive decisões legadas, sem criar entregas. Pare os processos que usam o banco antes do backup e da migração. A cópia de arquivo com serviços ativos pode ser inconsistente. Gere um backup em novo arquivo, confira sua integridade e aplique a migração somente ao original parado.
+
+```sh
+sqlite3 data/jobs.sqlite ".backup 'data/jobs.backup.sqlite'"
+sqlite3 data/jobs.backup.sqlite "PRAGMA integrity_check;"
+uv run job-searcher --db data/jobs.sqlite init-db
+```
 
 ## Ingestão offline implementada
 
-A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitura pela identidade de negócio. Repetir o mesmo conteúdo e instante não duplica registros. Dados mais antigos são ignorados e conteúdo diferente no mesmo instante é rejeitado. Mudanças posteriores preservam no histórico somente os campos normalizados anteriores. Registros revisados ou originados em outro fluxo não são sobrescritos. Veja o [procedimento](dashboard.md#importar-relatórios-locais).
+A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitura pela identidade de negócio. Repetir o mesmo conteúdo e instante não duplica registros. Dados mais antigos são ignorados e conteúdo diferente no mesmo instante é rejeitado. Mudanças posteriores preservam no histórico somente os campos normalizados anteriores. Registros aprovados ou arquivados manualmente, assim como os originados em outro fluxo, não são sobrescritos. A reconciliação de entrega continua permitida. Veja o [procedimento](dashboard.md#importar-relatórios-locais).
 
 ## Quatro perguntas diferentes
 
@@ -35,7 +41,7 @@ A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitur
 1. Consultar via Firecrawl e comparar o SHA-256 por documento. Reconsultar os anexos conhecidos mesmo se a listagem estiver igual. As colunas antigas de ETag e Last-Modified permanecem por compatibilidade e ficam nulas após uma nova leitura. O primeiro Markdown pode criar uma nova versão de uma página antes armazenada como HTML.
 2. Persistir em transação curta o resultado de uma etapa com a tarefa seguinte ou a intenção de entrega. Impedir tarefas ativas duplicadas para a mesma etapa e entrada. Uma tarefa guarda etapa, alvo, estado, tentativas, próxima execução, titular e vencimento da reserva e último erro sanitizado.
 3. Reservar uma tarefa elegível de forma atômica. Fazer HTTP, OCR e análise fora da transação. Renovar a reserva de trabalho longo e só aceitar conclusão do titular vigente. Reservas vencidas de processamento local podem voltar à fila.
-4. Antes do envio externo, persistir `sending`. Ao confirmar a mensagem no Discord, gravar o ID remoto e completar a tarefa na mesma transação. Se a reserva vencer durante o envio, tratar como incerta. Não repetir um POST apenas porque o processo reiniciou.
+4. Antes do envio externo, persistir `sending`. Ao confirmar a mensagem no Discord, gravar o ID remoto e completar a tarefa na mesma transação. Se a reserva vencer durante o envio, tratar como incerta. Não repetir um POST apenas porque o processo reiniciou. A reconciliação de entrega não bloqueia a reingestão da vaga.
 
 | Resultado observado | Próxima ação |
 |---|---|
@@ -45,4 +51,4 @@ A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitur
 | Múltiplos resultados ou destino sem consulta confiável | Manter pendente para conferência humana. Não inferir sucesso nem ausência. |
 | Discord recusou o envio de forma comprovada | Corrigir ou reagendar só a notificação. Preservar a oportunidade local. |
 
-A restrição local de unicidade evita duas intenções para o mesmo evento. A entrega remota depende da confirmação ou reconciliação. Uma restauração de backup também exige reconciliar o intervalo posterior à cópia antes de retomar os envios.
+A restrição local de unicidade evita duas intenções para o mesmo evento. A entrega remota depende da confirmação ou reconciliação. Uma restauração de backup também exige reconciliar o intervalo posterior à cópia antes de retomar os envios. A API é somente leitura e compatível com o schema atual. Prepare migrações com `uv run job-searcher --db CAMINHO init-db` antes de iniciá-la.

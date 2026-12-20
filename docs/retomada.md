@@ -2,13 +2,15 @@
 
 O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para localizar os marcos locais e `git status --short` para conferir trabalho pendente. Não há publicação automática dos commits.
 
-## Estado em 19/12/2026
+## Estado em 20/12/2026
 
-O backend guarda as oportunidades no SQLite. O alerta prioritário vai direto ao Discord. O commit `261ec2a` cobre as decisões locais e a entrega única. A validação final passou em 170 testes Python, com um ignorado pela ausência do Tesseract. Ruff e `npm test` passaram.
+O backend guarda oportunidades no SQLite v3. A API é somente leitura e as migrações v1 e v2 são executadas por `init-db`, inclusive para decisões legadas, sem criar entregas. As fontes distribuídas continuam desativadas. Integrações reais Hermes e Discord não foram testadas.
 
-A ingestão offline e a coleta estruturada estão descritas no [guia de ingestão](ingestao.md). As fontes permanecem desativadas e as integrações reais Hermes e Discord não foram testadas.
+O [guia de ingestão](ingestao.md) cobre reavaliação de vagas e perfis, retomada de alertas suspensos e limites de ausência em listagens. Fontes estruturadas sem perfil ativo aplicável não avançam o relógio da agenda. A coleta valida DNS e URL final, com intervalo mínimo de um segundo por domínio.
 
-O [dashboard](dashboard.md) consulta o SQLite por uma API local em processo separado. A amostra é explícita e independente do banco. A integração local foi validada com três vagas sintéticas em SQLite temporário, incluindo reinício dos serviços, atualização externa, recuperação de rede, teclado, foco, larguras de 320, 390 e 844 px e fuso de Tóquio. Faltam leitor de tela, rotação física e implantação privada em 9.5. A ativação de fontes e integrações segue separada.
+A validação offline das amostras foi feita em SQLite v2 e v3. Com `--all-roles`, os quatro registros foram únicos e o `--dry-run` preservou os bytes do banco. O teste fim a fim simulado da Gupy cobriu uma vaga com ID longo.
+
+O [dashboard](dashboard.md) consulta o SQLite por uma API local em processo separado. A amostra é explícita e independente do banco. A validação local anterior usou três vagas sintéticas em SQLite temporário e cobriu reinício, atualização externa, recuperação de rede, teclado, foco, larguras de 320, 390 e 844 px e fuso de Tóquio. Ainda faltam implantação privada, leitor de tela e rotação física.
 
 ## Validação de ingestão com Firecrawl local
 
@@ -27,7 +29,7 @@ O commit `3a33f39` substituiu o acesso direto por [Firecrawl](firecrawl.md) na C
 - A [amostra Gupy](firecrawl.md) continua disponível separadamente. A coleta estruturada Gupy também integra a agenda quando a fonte é ativada. A repetição de uma vaga até o aviso no Discord é coberta por testes simulados. O piloto com integrações reais continua pendente.
 - Na validação da migração, 108 testes passaram no host. O teste de OCR foi pulado pela ausência do Tesseract local. Na imagem Docker sem rede, a leitura da página 4 do PDF sintético confirmou o código A1, a jornada de 20h e a especialidade Odontopediatria.
 
-## Ponto de retomada em 19/12/2026
+## Ponto de retomada em 20/12/2026
 
 **No backend, começar pelo plano 01 no ambiente de teste.** Confirmar o perfil do Hermes no CT 106 sem ferramentas de execução, navegação, acesso a arquivos ou sessão do Discord. Testar rejeição sem chave e resposta autenticada apenas com os trechos sintéticos. Não há credenciais, configuração de acesso ou confirmação desse isolamento neste repositório. Não enviar páginas reais ao agente enquanto a validação estiver pendente.
 
@@ -36,7 +38,7 @@ As decisões vigentes são `archive`, `review`, `keep` e `notify`. Ao atualizar 
 | Marco local | Resultado e pendência |
 |---|---|
 | 01 | Firecrawl local validado. Falta validar o isolamento do Hermes no CT 106. |
-| 02 · `4b207b6` | YAML com validação, fila com reserva, retomada e transações. Migração SQLite atual 2. A CLI lista onze fontes desativadas e um perfil. |
+| 02 · `4b207b6` | YAML com validação, fila com reserva, retomada e transações. Migração SQLite atual 3. |
 | 03 · `4b207b6`, `e0bb9bc`, `2ada0f6` | Descoberta HTML, paginação, anexos, validação de destinos, revalidação e versões. Teste público descrito abaixo. Falta uma listagem do Vila Nova. |
 | 04 · `bda928a`, `e0bb9bc` | HTML, PDF, imagem, OCR, classificação e decisão por perfil. O contrato do Hermes foi simulado. |
 | 05 e 06 · `2ada0f6`, `3ade119`, `3630c5b` | Entregas, revisão, reconciliação, agenda, CLI e testes de falhas. Repetição com SQLite reaberto entre os ciclos. Webhook real desligado. |

@@ -13,6 +13,7 @@ from urllib3.exceptions import HTTPError
 import storage
 from discovery import DiscoveryError, LayoutError, collector
 from domain.analysis import analyze, extract_version
+from domain.config import active_profiles
 from integrations import RetryableError
 from integrations.delivery import dispatch
 
@@ -38,6 +39,8 @@ def _discover(db, sources, clock, profiles=None, *, scheduled=False):
                 continue
         try:
             if source.get("structured"):
+                if not active_profiles(profiles or [], sid):
+                    continue
                 from discovery.structured import collect
                 from domain.ingest import ingest
                 from domain.normalize import normalize
@@ -45,7 +48,17 @@ def _discover(db, sources, clock, profiles=None, *, scheduled=False):
                 report = collect(source, profiles)
                 items = normalize(report, [source])
                 with storage.transaction(db):
-                    counts = ingest(db, items, profiles, origin="firecrawl")
+                    counts = ingest(
+                        db,
+                        items,
+                        profiles,
+                        origin="firecrawl",
+                        listed_urls=report.get("listed_urls")
+                        if sid == "sesc_rs" and report.get("listing_complete")
+                        else None,
+                        rejected_urls=report.get("rejected") if sid == "gupy" else None,
+                        collected_at=report.get("collected_at"),
+                    )
                     db.execute(
                         """INSERT INTO sources(id,last_attempt,last_success,last_error) VALUES(?,?,?,NULL)
                         ON CONFLICT(id) DO UPDATE SET last_attempt=excluded.last_attempt,last_success=excluded.last_success,last_error=NULL""",

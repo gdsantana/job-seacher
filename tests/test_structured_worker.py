@@ -14,8 +14,17 @@ def test_structured_schedule_and_failure(tmp_path, monkeypatch):
         "enabled": True,
         "structured": True,
         "interval_minutes": 10,
+        "listing_url": "https://oralsin.gupy.io/",
         "allowed_domains": ["oralsin.gupy.io"],
     }
+    profiles = [
+        {
+            "id": "test",
+            "enabled": True,
+            "keywords": ["dentista"],
+            "source_ids": ["gupy"],
+        }
+    ]
     calls = []
 
     def collect(source, profiles):
@@ -31,10 +40,10 @@ def test_structured_schedule_and_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(structured, "collect", collect)
     path = tmp_path / "jobs.db"
     with closing(connect(path)) as db:
-        assert _discover(db, [source], lambda: 1000, [], scheduled=True) == 0
-        assert _discover(db, [source], lambda: 1100, [], scheduled=True) == 0
+        assert _discover(db, [source], lambda: 1000, profiles, scheduled=True) == 0
+        assert _discover(db, [source], lambda: 1100, profiles, scheduled=True) == 0
     with closing(connect(path)) as db:
-        assert _discover(db, [source], lambda: 1600, [], scheduled=True) == 1
+        assert _discover(db, [source], lambda: 1600, profiles, scheduled=True) == 1
         row = db.execute(
             "SELECT last_attempt,last_success,last_error FROM sources WHERE id='gupy'"
         ).fetchone()
@@ -128,3 +137,50 @@ def test_source_failure_does_not_stop_next_or_remove_jobs(tmp_path, monkeypatch)
             db.execute("SELECT last_error FROM sources WHERE id='gupy'").fetchone()[0]
             == "ValueError"
         )
+
+
+def test_structured_sources_without_applicable_profiles_are_not_scheduled(
+    tmp_path, monkeypatch
+):
+    from discovery import structured
+
+    source = {
+        "id": "gupy",
+        "enabled": True,
+        "structured": True,
+        "interval_minutes": 10,
+        "listing_url": "https://oralsin.gupy.io/",
+        "allowed_domains": ["oralsin.gupy.io"],
+    }
+    other_source_profile = {
+        "id": "other",
+        "enabled": True,
+        "keywords": ["dentista"],
+        "source_ids": ["sesc_rs"],
+    }
+    calls = []
+
+    def collect(*_):
+        calls.append(True)
+        return {
+            "collected_at": "2026-01-01T12:00:00+00:00",
+            "map": {"board": source["listing_url"]},
+            "jobs": [],
+        }
+
+    monkeypatch.setattr(structured, "collect", collect)
+    with closing(connect(tmp_path / "jobs.db")) as db:
+        assert _discover(db, [source], lambda: 1000, [], scheduled=True) == 0
+        assert (
+            _discover(
+                db, [source], lambda: 1001, [other_source_profile], scheduled=True
+            )
+            == 0
+        )
+        assert db.execute("SELECT count(*) FROM sources").fetchone()[0] == 0
+        active = dict(other_source_profile, source_ids=["gupy"])
+        assert _discover(db, [source], lambda: 1002, [active], scheduled=True) == 0
+        assert tuple(
+            db.execute("SELECT last_attempt,last_success FROM sources").fetchone()
+        ) == (1002, 1002)
+        assert calls == [True]

@@ -151,11 +151,13 @@ def test_reconcile_does_not_block_ingest_of_closed_job(tmp_path, monkeypatch):
     ingest(db, [ITEM], [PROFILE])
     db.execute("UPDATE jobs SET data=json_set(data, '$.decision', 'notify')")
     schedule(db, 1, 1)
-    monkeypatch.setattr(
-        integrations,
-        "notify",
-        lambda _: (_ for _ in ()).throw(integrations.UncertainError()),
-    )
+    notifications = []
+
+    def notify(job):
+        notifications.append(job)
+        raise integrations.UncertainError()
+
+    monkeypatch.setattr(integrations, "notify", notify)
     dispatch(db, claim(db, "worker", 2), lambda: 3)
     reconcile_delivery(db, 1, 4, None, "operator", "ausência comprovada")
     closed = dict(
@@ -168,6 +170,8 @@ def test_reconcile_does_not_block_ingest_of_closed_job(tmp_path, monkeypatch):
         ]
         is False
     )
+    dispatch(db, claim(db, "worker", 5), lambda: 6)
+    assert len(notifications) == 1
 
 
 def test_existing_job_loses_and_regains_profile_match(tmp_path):
@@ -189,3 +193,178 @@ def test_existing_job_loses_and_regains_profile_match(tmp_path):
     data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
     assert data["profiles"] == ["odonto"]
     assert data["decision"] == "keep"
+
+
+def test_reconcile_rejected_gupy_with_empty_batch_and_reappearance(tmp_path):
+    db = connect(tmp_path / "db.sqlite")
+    job = dict(ITEM, collected_at="2026-01-01T12:00:00+00:00")
+    ingest(db, [job], [PROFILE], origin="firecrawl")
+    stamp = "2026-01-02T12:00:00+00:00"
+    ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        rejected_urls=[job["source_url"]],
+        collected_at=stamp,
+    )
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["decision"] == "review"
+    assert data["missing_since"] == stamp
+    assert data["last_seen_at"] == job["collected_at"]
+    ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        rejected_urls=[job["source_url"]],
+        collected_at="2026-01-03T12:00:00+00:00",
+    )
+    assert (
+        json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])["missing_since"]
+        == stamp
+    )
+    ingest(
+        db,
+        [dict(job, collected_at="2026-01-04T12:00:00+00:00")],
+        [PROFILE],
+        origin="firecrawl",
+    )
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert "missing_since" not in data
+    assert data["decision"] == "keep"
+
+
+def test_reconcile_complete_sesc_listing_includes_filtered_cards(tmp_path):
+    db = connect(tmp_path / "db.sqlite")
+    job = dict(
+        ITEM,
+        source_id="sesc_rs",
+        external_id="123",
+        source_url="https://example.com/vaga/vagas-disponiveis/123",
+        employer="SESC",
+        deadline=None,
+        collected_at="2026-01-01T12:00:00+00:00",
+    )
+    ingest(db, [job], [PROFILE], origin="firecrawl")
+    stamp = "2026-01-02T12:00:00+00:00"
+    ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        listed_urls=["https://example.com/vaga/vagas-disponiveis/other"],
+        collected_at=stamp,
+    )
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["decision"] == "review"
+    assert data["missing_since"] == stamp
+    assert data["last_seen_at"] == job["collected_at"]
+
+
+def test_delayed_snapshot_does_not_restore_missing_job_and_sesc_return_clears_reason(
+    tmp_path,
+):
+    db = connect(tmp_path / "db.sqlite")
+    job = dict(
+        ITEM,
+        source_id="sesc_rs",
+        external_id="123",
+        source_url="https://example.com/vaga/123",
+        deadline=None,
+        collected_at="2026-01-01T12:00:00+00:00",
+    )
+    ingest(db, [job], [PROFILE], origin="firecrawl")
+    missing_at = "2026-01-03T12:00:00+00:00"
+    ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        listed_urls=[],
+        collected_at=missing_at,
+    )
+    later_missing_at = "2026-01-05T12:00:00+00:00"
+    ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        listed_urls=[],
+        collected_at=later_missing_at,
+    )
+    delayed = dict(job, collected_at="2026-01-04T12:00:00+00:00")
+    assert ingest(db, [delayed], [PROFILE], origin="firecrawl")["unchanged"] == 1
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["decision"] == "review"
+    assert data["missing_since"] == missing_at
+    assert data["last_missing_at"] == later_missing_at
+    assert data["reason"] == "vaga ausente da listagem"
+
+    returned = dict(job, collected_at="2026-01-06T12:00:00+00:00")
+    assert ingest(db, [returned], [PROFILE], origin="firecrawl")["updated"] == 1
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["decision"] == "review"
+    assert "missing_since" not in data
+    assert "last_missing_at" not in data
+    assert "reason" not in data
+
+
+def test_same_timestamp_all_roles_reopens_automatic_archive(tmp_path):
+    db = connect(tmp_path / "db.sqlite")
+    ingest(db, [ITEM], [PROFILE])
+    changed = dict(ITEM, role="Analista", collected_at="2026-01-02T12:00:00+00:00")
+    ingest(db, [changed], [PROFILE])
+    assert (
+        json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])["decision"]
+        == "archive"
+    )
+    assert ingest(db, [changed], [PROFILE], all_roles=True)["unchanged"] == 1
+    data = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert data["decision"] == "keep"
+    assert "reason" not in data
+
+
+def test_partial_gupy_report_with_no_rejections_does_not_change_existing_job(tmp_path):
+    db = connect(tmp_path / "db.sqlite")
+    ingest(db, [ITEM], [PROFILE], origin="firecrawl")
+    before = db.execute("SELECT data FROM jobs").fetchone()[0]
+    ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        rejected_urls=[],
+        collected_at="2026-01-02T12:00:00+00:00",
+    )
+    assert db.execute("SELECT data FROM jobs").fetchone()[0] == before
+
+
+def test_reconcile_ignores_invalid_and_non_object_legacy_jobs(tmp_path):
+    db = connect(tmp_path / "db.sqlite")
+    ingest(db, [ITEM], [PROFILE], origin="firecrawl")
+    db.execute(
+        "INSERT INTO jobs(identity_key,data) VALUES('legacy-invalid','invalid JSON')"
+    )
+    db.execute("INSERT INTO jobs(identity_key,data) VALUES('legacy-scalar','[]')")
+    result = ingest(
+        db,
+        [],
+        [PROFILE],
+        origin="firecrawl",
+        rejected_urls=[ITEM["source_url"]],
+        collected_at="2026-01-02T12:00:00+00:00",
+    )
+    assert result["updated"] == 1
+    assert (
+        db.execute(
+            "SELECT data FROM jobs WHERE identity_key='legacy-invalid'"
+        ).fetchone()[0]
+        == "invalid JSON"
+    )
+    assert (
+        db.execute(
+            "SELECT data FROM jobs WHERE identity_key='legacy-scalar'"
+        ).fetchone()[0]
+        == "[]"
+    )

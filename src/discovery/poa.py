@@ -17,6 +17,20 @@ def _one(pattern, text):
     return matches[0]
 
 
+def _registration_dates(first, last):
+    end_date = datetime.strptime(last, "%d/%m/%Y").date()
+    explicit_start_year = first.count("/") == 2
+    start_date = datetime.strptime(
+        first if explicit_start_year else f"{first}/{end_date.year}", "%d/%m/%Y"
+    ).date()
+    if start_date > end_date:
+        if not explicit_start_year and start_date.month == 12 and end_date.month == 1:
+            start_date = start_date.replace(year=start_date.year - 1)
+        else:
+            raise ValueError
+    return start_date.isoformat(), end_date.isoformat()
+
+
 def collect(source, profiles):
     now = datetime.now(TZ)
     report = {
@@ -80,11 +94,14 @@ def collect(source, profiles):
         )
         if amounts[0] != salary or basic + git + food != total:
             raise ValueError
-        hour, day = _one(
-            r"Período de inscrições pela internet,.*?encerram-se às (\d+)h .*?\d\d/\d\d a (\d\d/\d\d/\d{4})",
+        hour, first, last = _one(
+            r"Período de inscrições pela internet,.*?encerram-se às (\d+)h .*?(\d\d/\d\d(?:/\d{4})?) a (\d\d/\d\d/\d{4})",
             schedule[1],
         )
-        deadline = datetime.strptime(day + " " + hour, "%d/%m/%Y %H").replace(tzinfo=TZ)
+        start_iso, _ = _registration_dates(first, last)
+        deadline = datetime.strptime(last + " " + hour, "%d/%m/%Y %H").replace(
+            tzinfo=TZ
+        )
         if any(
             _norm(keyword) in _norm(role)
             for p in profiles
@@ -109,8 +126,13 @@ def collect(source, profiles):
                 "meal_allowance_brl": float(food),
                 "total_with_allowance_brl": float(total),
                 "deadline": deadline.isoformat(timespec="minutes"),
+                "registration_start": start_iso,
             }
-            job["registration_open"] = is_open(job, now.timestamp())
+            job["registration_open"] = (
+                None
+                if datetime.fromisoformat(job["registration_start"]).date() > now.date()
+                else is_open(job, now.timestamp())
+            )
             report["opportunities"].append(job)
         return report
     except (ValueError, KeyError, TypeError, IndexError, RuntimeError, ArithmeticError):

@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from domain.decision import decide, decision_for_score, is_open, select_pages
+from domain.decision import TZ, decide, decision_for_score, is_open, select_pages
 
 PROFILE = {
     "enabled": True,
@@ -107,6 +107,11 @@ def test_dates_close_inclusively_and_missing_deadline_is_not_open():
     assert is_open(JOB, NOW)
     assert is_open({**JOB, "deadline": "15/01/2027"}, NOW)
     assert not is_open({**JOB, "deadline": None}, NOW)
+    opening = datetime(2099, 6, 1, 0, tzinfo=TZ).timestamp()
+    period = {"registration_start": "2099-06-01", "deadline": "2099-06-23"}
+    assert not is_open(period, opening - 1)
+    assert is_open(period, opening)
+    assert not is_open(period, datetime(2099, 6, 24, tzinfo=TZ).timestamp())
     expired_pages = [*PAGES[:2], {"page": 9, "text": "Inscrições até 17/12/2026"}]
     expired = {
         **JOB,

@@ -59,6 +59,11 @@ def is_open(job, now):
     if deadline is None:
         return False
     current = datetime.fromtimestamp(now, TZ)
+    start = _deadline(job.get("registration_start"))
+    if start is not None and current.date() < (
+        start.date() if isinstance(start, datetime) else start
+    ):
+        return False
     return deadline >= (
         current.date()
         if isinstance(deadline, date) and not isinstance(deadline, datetime)

@@ -19,6 +19,7 @@ _FIELDS = (
     "weekly_hours",
     "salary_brl",
     "deadline",
+    "registration_start",
     "deadline_conflict",
     "registration_open",
     "notice_id",
@@ -97,7 +98,11 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
         for item in items:
             if not isinstance(item, dict):
                 raise TypeError
-            job = {k: item.get(k) for k in _FIELDS}
+            job = {
+                k: item.get(k)
+                for k in _FIELDS
+                if k != "registration_start" or k in item
+            }
             for key in ("role", "employer", "city", "state"):
                 if key == "state" and source_id == "sesc_rs" and key not in item:
                     job[key] = "RS"
@@ -135,6 +140,12 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
                 raise ValueError
             for key in ("deadline", "published_on"):
                 job[key] = _date(job[key])
+            if "registration_start" in item:
+                if not isinstance(item["registration_start"], str):
+                    raise ValueError
+                job["registration_start"] = date.fromisoformat(
+                    item["registration_start"]
+                ).isoformat()
             for key in ("deadline_conflict", "registration_open"):
                 if job[key] is not None and type(job[key]) is not bool:
                     raise ValueError

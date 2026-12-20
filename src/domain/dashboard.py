@@ -93,8 +93,15 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 deadline = _deadline(job.get("deadline"))
             except (ValueError, TypeError):
                 deadline = None
-            expired = deadline is not None and not is_open(
-                {"deadline": job["deadline"]}, now
+            try:
+                start = _deadline(job.get("registration_start"))
+            except (ValueError, TypeError):
+                start = None
+            before_start = (
+                start is not None and datetime.fromtimestamp(now, TZ).date() < start
+            )
+            expired = (
+                deadline is not None and not is_open(job, now) and not before_start
             )
             if job.get("decision") not in ("keep", "notify", "review") and not (
                 accepted
@@ -106,7 +113,7 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 continue
             outdated = row["outdated"]
             pending = row["pending"]
-            if job.get("deadline_conflict") or outdated or pending:
+            if job.get("deadline_conflict") or outdated or pending or before_start:
                 status = "review"
             elif (
                 job.get("registration_open") is False
@@ -144,6 +151,8 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 note=(
                     "Prazo divergente. Confira a publicação."
                     if job.get("deadline_conflict")
+                    else "Inscrições começam em " + start.isoformat() + "."
+                    if status == "review" and before_start
                     else {
                         "open": "Inscrições abertas.",
                         "review": "Confira a publicação.",

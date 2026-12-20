@@ -1,7 +1,13 @@
+from datetime import datetime
+
 import pytest
 
 from discovery import poa
+from domain.dashboard import list_jobs
+from domain.decision import TZ
+from domain.ingest import ingest
 from domain.normalize import normalize
+from storage import connect
 
 SOURCE = {
     "id": "prefeitura_poa",
@@ -63,6 +69,59 @@ def test_collect_and_normalize(monkeypatch):
         2000.0,
         "2026-06-23T17:00:00-03:00",
     )
+    assert job["registration_start"] == "2026-06-01"
+
+
+def test_registration_range_rollover_and_invalid():
+    assert poa._registration_dates("31/12", "02/01/2027") == (
+        "2026-12-31",
+        "2027-01-02",
+    )
+    with pytest.raises(ValueError):
+        poa._registration_dates("31/12/2027", "02/01/2027")
+
+
+def test_future_registration_transitions_without_recollection(monkeypatch, tmp_path):
+    profile = {**PROFILE, "id": "p"}
+    schedule = [
+        {
+            "page": 1,
+            "text": SCHEDULE[0]["text"]
+            .replace("2026", "2099")
+            .replace("01/06", "01/06"),
+        }
+    ]
+
+    class Adapter:
+        def __init__(self, source):
+            pass
+
+        def fetch(self, reference):
+            return {
+                "content": reference["url"].encode(),
+                "content_type": "application/pdf",
+            }
+
+    monkeypatch.setattr(poa, "FirecrawlAdapter", Adapter)
+    monkeypatch.setattr(
+        poa,
+        "extract",
+        lambda content, _: (
+            NOTICE if content.decode() == SOURCE["notice_url"] else schedule
+        ),
+    )
+    report = poa.collect(SOURCE, [profile])
+    item = normalize(report, [SOURCE])[0]
+    assert item["registration_open"] is None
+    db = connect(tmp_path / "poa.sqlite")
+    ingest(db, [item], [profile])
+    source = [{**SOURCE, "name": "Prefeitura", "enabled": True}]
+    status = lambda at: list_jobs(
+        db, source, datetime.fromisoformat(at).replace(tzinfo=TZ).timestamp()
+    )[0]["status"]
+    assert status("2099-05-31T12:00:00") == "review"
+    assert status("2099-06-01T12:00:00") == "open"
+    assert status("2099-06-24T12:00:00") == "closed"
 
 
 def test_inactive_avoids_fetch(monkeypatch):

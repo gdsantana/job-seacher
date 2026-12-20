@@ -56,6 +56,42 @@ def test_projection_status_privacy_and_read_only(tmp_path):
     assert db.total_changes == before
 
 
+def test_public_query_ids_read_only_aliases_and_missing_note(tmp_path):
+    db = connect(tmp_path / "compat.sqlite")
+    sources = [{"id": "s", "name": "Fonte", "allowed_domains": ["example.org"]}]
+    base = {
+        "source_id": "s",
+        "source_url": "https://example.org/job?token=secret&id=42&vaga=123#private",
+        "role": "Dentista",
+        "employer": "Hospital",
+        "city": "Porto Alegre",
+        "state": "RS",
+        "publication_type": "abertura",
+        "deadline": "2026-12-21",
+    }
+    for i, decision in enumerate(("import", "import_and_notify", "review"), 1):
+        db.execute(
+            "INSERT INTO jobs VALUES(?,?,?)",
+            (
+                i,
+                str(i),
+                json.dumps(
+                    base
+                    | {
+                        "decision": decision,
+                        "missing_since": "2026-12-18T00:00:00-03:00",
+                    }
+                ),
+            ),
+        )
+    before = db.total_changes
+    jobs = list_jobs(db, sources, datetime(2026, 12, 19, tzinfo=TZ).timestamp())
+    assert [job["id"] for job in jobs] == ["1", "2", "3"]
+    assert jobs[0]["source_url"] == "https://example.org/job?id=42&vaga=123"
+    assert jobs[2]["note"] == "Ausente na última coleta. Confira a publicação."
+    assert db.total_changes == before
+
+
 def test_history_reviews_versions_and_day_boundary(tmp_path):
     db = connect(tmp_path / "history.sqlite")
     sources = [{"id": "s", "name": "Fonte", "allowed_domains": ["example.org"]}]

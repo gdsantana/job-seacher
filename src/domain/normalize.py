@@ -19,7 +19,6 @@ _FIELDS = (
     "weekly_hours",
     "salary_brl",
     "deadline",
-    "registration_start",
     "deadline_conflict",
     "registration_open",
     "notice_id",
@@ -74,13 +73,10 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
             raise ValueError
 
         def url(value):
-            if (
-                not _url(value, domains)
-                or urlsplit(value).query
-                or urlsplit(value).fragment
-            ):
+            sanitized = _url(value, domains)
+            if not sanitized:
                 raise ValueError
-            return value
+            return sanitized
 
         if source_id == "gupy":
             url(report["map"]["board"])
@@ -98,11 +94,7 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
         for item in items:
             if not isinstance(item, dict):
                 raise TypeError
-            job = {
-                k: item.get(k)
-                for k in _FIELDS
-                if k != "registration_start" or k in item
-            }
+            job = {k: item.get(k) for k in _FIELDS}
             for key in ("role", "employer", "city", "state"):
                 if key == "state" and source_id == "sesc_rs" and key not in item:
                     job[key] = "RS"

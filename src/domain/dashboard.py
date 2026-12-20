@@ -6,9 +6,16 @@ import math
 import re
 import sqlite3
 from datetime import date, datetime, time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from domain.decision import PII, TZ, _deadline, _norm, is_open
+from domain.gupy_jobs import PUBLIC_JOB
+
+_PUBLIC_QUERY_IDS = {"id", "jobid", "vaga", "vagaid", "vaga_id", "job_id"}
+_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+    re.IGNORECASE,
+)
 
 
 def _text(value):
@@ -41,11 +48,20 @@ def _url(value, domains):
             or host not in {d.lower().rstrip(".") for d in domains}
         ):
             return None
-        if PII.search(url.path) or re.search(
+        public_gupy_job = PUBLIC_JOB.fullmatch(
+            urlunsplit((url.scheme, url.netloc, url.path, "", ""))
+        )
+        if (PII.search(url.path) and not public_gupy_job) or re.search(
             r"(?i)(token|senha|password|secret|candidato|cpf)", url.path
         ):
             return None
-        return urlunsplit((url.scheme, url.netloc, url.path, "", ""))
+        query = [
+            (key, value)
+            for key, value in parse_qsl(url.query, keep_blank_values=False)
+            if key.lower() in _PUBLIC_QUERY_IDS
+            and (re.fullmatch(r"[0-9]{1,9}", value) or _UUID.fullmatch(value))
+        ]
+        return urlunsplit((url.scheme, url.netloc, url.path, urlencode(query), ""))
     except ValueError:
         return None
 
@@ -58,7 +74,7 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
         EXISTS(SELECT 1 FROM reviews r WHERE r.job_id=j.id AND r.action='approve') approved,
         EXISTS(SELECT 1 FROM reviews r WHERE r.job_id=j.id AND r.action IS NULL) pending,
         EXISTS(SELECT 1 FROM match_history h JOIN matches m ON m.id=h.match_id
-               WHERE m.job_id=j.id AND h.decision IN ('keep','notify')) accepted,
+               WHERE m.job_id=j.id AND h.decision IN ('keep','notify','import','import_and_notify')) accepted,
         EXISTS(SELECT 1 FROM job_versions vj JOIN versions v ON v.id=vj.version_id
                JOIN documents d ON d.id=v.document_id WHERE vj.job_id=j.id
                AND d.current_version_id != vj.version_id AND NOT EXISTS
@@ -84,10 +100,11 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 continue
             if row["archived"]:
                 continue
+            decision = {"import": "keep", "import_and_notify": "notify"}.get(
+                job.get("decision"), job.get("decision")
+            )
             accepted = (
-                job.get("decision") in ("keep", "notify")
-                or row["approved"]
-                or row["accepted"]
+                decision in ("keep", "notify") or row["approved"] or row["accepted"]
             )
             try:
                 deadline = _deadline(job.get("deadline"))
@@ -103,7 +120,7 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
             expired = (
                 deadline is not None and not is_open(job, now) and not before_start
             )
-            if job.get("decision") not in ("keep", "notify", "review") and not (
+            if decision not in ("keep", "notify", "review") and not (
                 accepted
                 and (
                     publication == "inscricoes encerradas"
@@ -123,7 +140,7 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 status = "closed"
             elif (
                 not deadline
-                or job.get("decision") == "review"
+                or decision == "review"
                 or publication != "abertura"
                 or expired
             ):
@@ -153,6 +170,8 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                     if job.get("deadline_conflict")
                     else "Inscrições começam em " + start.isoformat() + "."
                     if status == "review" and before_start
+                    else "Ausente na última coleta. Confira a publicação."
+                    if status == "review" and job.get("missing_since")
                     else {
                         "open": "Inscrições abertas.",
                         "review": "Confira a publicação.",

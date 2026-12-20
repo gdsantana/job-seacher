@@ -53,6 +53,35 @@ def test_gupy_conflict_and_invalid_url():
         normalize(report, SOURCES)
 
 
+def test_public_gupy_ids_and_sanitized_query_urls():
+    report = {
+        "collected_at": "2026-12-18T09:59:32-03:00",
+        "map": {"board": "https://oralsin.gupy.io/?token=secret"},
+        "jobs": [
+            dict(
+                BASE,
+                external_id=job_id,
+                source_url=f"https://oralsin.gupy.io/jobs/{job_id}?token=secret&id=42&vaga=51999999999&vaga_id=550e8400-e29b-41d4-a716-446655440000#private",
+            )
+            for job_id in ("12345678901", "1234567890123456")
+        ],
+    }
+    results = normalize(report, SOURCES)
+    assert [job["source_url"] for job in results] == [
+        "https://oralsin.gupy.io/jobs/12345678901?id=42&vaga_id=550e8400-e29b-41d4-a716-446655440000",
+        "https://oralsin.gupy.io/jobs/1234567890123456?id=42&vaga_id=550e8400-e29b-41d4-a716-446655440000",
+    ]
+    report["jobs"].append(
+        dict(
+            BASE,
+            external_id="12345678901",
+            source_url="https://example.org/jobs/12345678901",
+        )
+    )
+    with pytest.raises(ValueError, match="Relatório offline inválido"):
+        normalize(report, SOURCES)
+
+
 def test_public_notice_civil_date():
     job = dict(
         BASE,

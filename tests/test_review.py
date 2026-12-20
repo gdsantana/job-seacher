@@ -67,7 +67,7 @@ def test_migration_from_v1(tmp_path):
     db.execute("PRAGMA user_version=1")
     db.close()
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     assert "resolution" in [r["name"] for r in db.execute("PRAGMA table_info(reviews)")]
 
 

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
@@ -32,10 +33,67 @@ def test_restart_atomicity_and_uniqueness(tmp_path):
         assert enqueue(db, "fetch", "url", {}, 0) == enqueue(db, "fetch", "url", {}, 0)
     db.close()
     db = connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
     assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 1
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO documents(source_id, canonical_url) VALUES ('s','url')")
+
+
+def test_v2_decisions_migrate_in_memory_and_remain_idempotent():
+    db = connect(":memory:")
+    db.execute(
+        "INSERT INTO jobs(data) VALUES (?)",
+        ('{"decision":"import","nested":{"decision":"import"}}',),
+    )
+    db.execute(
+        "INSERT INTO jobs(data) VALUES (?)", ('{"decision":"import_and_notify"}',)
+    )
+    db.execute("INSERT INTO jobs(data) VALUES ('not json')")
+    db.execute("INSERT INTO profiles(id,config_version,config) VALUES ('p','1','{}')")
+    db.execute(
+        "INSERT INTO matches(job_id,profile_id,config_version,decision) VALUES (1,'p','1','import')"
+    )
+    db.execute(
+        "INSERT INTO match_history(match_id,created_at,decision) VALUES (1,0,'import_and_notify')"
+    )
+    db.execute(
+        "INSERT INTO tasks(stage,key,payload,next_run,created_at,updated_at) VALUES ('fetch','k','{}',0,0,0)"
+    )
+    db.execute(
+        "INSERT INTO deliveries(job_id,channel,event,state) VALUES (1,'test','event','pending')"
+    )
+    db.execute("PRAGMA user_version=2")
+    db.row_factory = None
+
+    from storage import migrate
+
+    migrate(db)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+    data = [
+        json.loads(row[0]) for row in db.execute("SELECT data FROM jobs WHERE id < 3")
+    ]
+    assert data == [
+        {"decision": "keep", "nested": {"decision": "import"}},
+        {"decision": "notify"},
+    ]
+    assert db.execute("SELECT data FROM jobs WHERE id=3").fetchone()[0] == "not json"
+    assert db.execute("SELECT decision FROM matches").fetchone()[0] == "keep"
+    assert db.execute("SELECT decision FROM match_history").fetchone()[0] == "notify"
+    assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 1
+    assert db.execute("SELECT count(*) FROM deliveries").fetchone()[0] == 1
+    snapshot = [tuple(row) for row in db.execute("SELECT id,data FROM jobs")]
+    migrate(db)
+    assert [tuple(row) for row in db.execute("SELECT id,data FROM jobs")] == snapshot
+
+
+def test_rejects_future_database_version_without_changing_it():
+    db = connect(":memory:")
+    db.execute("PRAGMA user_version=4")
+    with pytest.raises(ValueError, match="Unsupported database version"):
+        from storage import migrate
+
+        migrate(db)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_competing_workers_and_stale_lease(tmp_path):

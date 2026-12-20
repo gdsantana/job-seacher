@@ -44,7 +44,7 @@ def migrate(db):
     """Apply schema migrations to an open connection."""
     with transaction(db):
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 2:
+        if version > 3:
             raise ValueError("Unsupported database version")
         if version == 0:
             for statement in SCHEMA.split(";"):
@@ -54,6 +54,19 @@ def migrate(db):
         if version < 2:
             db.execute("ALTER TABLE reviews ADD COLUMN resolution TEXT")
             db.execute("PRAGMA user_version=2")
+        if version < 3:
+            for old, new in (("import", "keep"), ("import_and_notify", "notify")):
+                db.execute(
+                    "UPDATE jobs SET data=json_set(data,'$.decision',?) "
+                    "WHERE CASE WHEN json_valid(data) "
+                    "THEN json_extract(data,'$.decision') END = ?",
+                    (new, old),
+                )
+                for table in ("matches", "match_history"):
+                    db.execute(
+                        f"UPDATE {table} SET decision=? WHERE decision=?", (new, old)
+                    )
+            db.execute("PRAGMA user_version=3")
 
 
 @contextmanager

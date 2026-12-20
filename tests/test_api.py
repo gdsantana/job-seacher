@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 from wsgiref.util import setup_testing_defaults
 
+import cli.api
 from cli import main
 from cli.api import FIELDS, application
 from storage import connect
@@ -70,6 +71,18 @@ def test_init_db_does_not_require_config(tmp_path):
     response = request(application(path, []))
     assert response["status"] == "200 OK"
     assert response["body"]["jobs"] == []
+
+
+def test_cli_api_host_and_port(tmp_path, monkeypatch):
+    monkeypatch.setattr("cli.load_config", lambda *args: ([], []))
+    calls = []
+    monkeypatch.setattr(cli.api, "serve", lambda *args: calls.append(args))
+    base = ["--db", str(tmp_path / "jobs.sqlite"), "api"]
+
+    assert main(base) == 0
+    assert calls[-1][2:] == (8000, "127.0.0.1")
+    assert main(base + ["--host", "0.0.0.0", "--port", "8123"]) == 0
+    assert calls[-1][2:] == (8123, "0.0.0.0")
 
 
 def test_persisted_jobs_are_visible_across_instances_without_side_effects(tmp_path):

@@ -73,8 +73,8 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def serve(db_path, sources, port):
+def serve(db_path, sources, port, host="127.0.0.1"):
     with make_server(
-        "127.0.0.1", port, application(db_path, sources), handler_class=QuietHandler
+        host, port, application(db_path, sources), handler_class=QuietHandler
     ) as server:
         server.serve_forever()

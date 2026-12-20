@@ -1,0 +1,69 @@
+name: job-searcher
+
+services:
+  collector:
+    image: ghcr.io/gdsantana/job-searcher-backend:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      HERMES_URL: ${HERMES_URL:-}
+      HERMES_MODEL: ${HERMES_MODEL:-}
+      HERMES_KEY: ${HERMES_KEY:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      FIRECRAWL_URL: http://api:3002
+    volumes:
+      - ./config:/app/config:ro
+      - collector_data:/app/data
+    networks:
+      - default
+      - firecrawl
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sqlite3; db=sqlite3.connect('file:/app/data/jobs.sqlite?mode=ro', uri=True, timeout=2); assert db.execute(\"select name from sqlite_master where type='table' and name='jobs'\").fetchone(); db.close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+  jobs-api:
+    image: ghcr.io/gdsantana/job-searcher-backend:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
+    restart: unless-stopped
+    command: ["api", "--host", "0.0.0.0"]
+    volumes:
+      - collector_data:/app/data:ro
+      - ./config:/app/config:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/jobs', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  web:
+    image: ghcr.io/gdsantana/job-searcher-web:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-4100}:8080"
+    depends_on:
+      jobs-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  migrate:
+    image: ghcr.io/gdsantana/job-searcher-backend:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
+    profiles: ["ops"]
+    restart: "no"
+    command: ["init-db"]
+    volumes:
+      - collector_data:/app/data
+
+networks:
+  firecrawl:
+    external: true
+    name: ${FIRECRAWL_NETWORK:-job-searcher-firecrawl-poc_default}
+
+volumes:
+  collector_data:

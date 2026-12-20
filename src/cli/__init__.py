@@ -53,6 +53,7 @@ def parser():
     commands.add_parser("serve")
     api = commands.add_parser("api")
     api.add_argument("--port", type=int, default=8000)
+    api.add_argument("--host", default="127.0.0.1")
     ingest = commands.add_parser(
         "ingest",
         help="Importa relatórios JSON locais",
@@ -105,7 +106,7 @@ def main(argv=None):
         if args.command == "api":
             from cli.api import serve
 
-            serve(args.db, sources, args.port)
+            serve(args.db, sources, args.port, args.host)
             return 0
         if args.command == "config":
             print(

@@ -1,4 +1,19 @@
+import socket
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def public_network(monkeypatch):
+    from discovery import _last_request
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443))]
+    )
+    monkeypatch.setattr("discovery.time.sleep", lambda _: None)
+    monkeypatch.setattr("discovery.time.monotonic", lambda: 100)
+    _last_request.clear()
+
 
 from discovery.structured import collect
 from domain.normalize import normalize
@@ -91,7 +106,7 @@ def test_portal_to_database(monkeypatch, tmp_path, portal):
         monkeypatch.setattr(firecrawl_poc.firecrawl, "map_site", lambda _: urls)
         monkeypatch.setattr(firecrawl_poc.firecrawl, "search", lambda *_: urls)
 
-        def scrape(url):
+        def scrape(url, **kwargs):
             role = roles[urls.index(url)]
             return {
                 "metadata": {
@@ -137,7 +152,11 @@ def test_portal_to_database(monkeypatch, tmp_path, portal):
                 html = f"<h2>Cargo</h2><h3>{roles[i]}</h3><h2>Cidade</h2><h3>Porto Alegre</h3><h2>SESC Centro</h2><h3>Porto Alegre</h3><h2>Código</h2><h3>{i + 1}</h3>"
             return {"metadata": {"url": url}, "html": html}
 
-        monkeypatch.setattr(sesc_poc, "scrape", scrape)
+        monkeypatch.setattr(
+            sesc_poc,
+            "safe_scrape",
+            lambda url, *a, **kw: scrape(url, wait_for_ms=kw.get("wait_for_ms", 0)),
+        )
     items = normalize(collect(source, [profile]), [source])
     assert {item["role"] for item in items} == set(roles[:2])
     db = connect(tmp_path / "jobs.sqlite")

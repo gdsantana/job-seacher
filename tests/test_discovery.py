@@ -8,6 +8,8 @@ from discovery import (
     LayoutError,
     _target,
     firecrawl,
+    safe_map_site,
+    safe_scrape,
 )
 
 
@@ -179,3 +181,45 @@ def test_bad_pdf_never_becomes_a_version(monkeypatch, kind, body):
     )
     with pytest.raises(DiscoveryError):
         FirecrawlAdapter({"allowed_domains": ["example.org"]}).fetch({"url": url})
+
+
+def test_safe_scrape_rejects_private_destination_and_invalid_final_url(monkeypatch):
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("10.0.0.1", 443))]
+    )
+    monkeypatch.setattr(
+        firecrawl, "scrape", lambda *a, **k: pytest.fail("must not scrape")
+    )
+    with pytest.raises(DiscoveryError, match="Destino não público"):
+        safe_scrape("https://example.org/job", ["example.org"])
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443))]
+    )
+    monkeypatch.setattr(
+        firecrawl, "scrape", lambda *a, **k: {"metadata": {"url": "https://127.0.0.1/"}}
+    )
+    with pytest.raises(DiscoveryError):
+        safe_scrape("https://example.org/job", ["example.org"])
+
+
+def test_map_and_scrape_share_host_interval(monkeypatch):
+    from discovery import _last_request
+
+    _last_request.clear()
+    now, sleeps, calls = [10.0], [], []
+    monkeypatch.setattr("discovery.time.monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        "discovery.time.sleep",
+        lambda delay: (sleeps.append(delay), now.__setitem__(0, now[0] + delay)),
+    )
+    monkeypatch.setattr(firecrawl, "map_site", lambda _: calls.append("map") or [])
+    monkeypatch.setattr(
+        firecrawl,
+        "scrape",
+        lambda url, **kw: calls.append("scrape") or {"metadata": {"url": url}},
+    )
+    allowed = ["example.org"]
+    safe_map_site("https://example.org/list", allowed)
+    safe_scrape("https://example.org/job", allowed)
+    assert calls == ["map", "scrape"] and sleeps == [1.0]

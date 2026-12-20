@@ -5,8 +5,9 @@ import json
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from discovery import ADAPTERS, DiscoveryError, _host
+from discovery import ADAPTERS, DiscoveryError, _host, safe_map_site, safe_scrape
 from domain.config import load_config
 from domain.decision import TZ
 from domain.gupy_jobs import job_url, parse_job
@@ -45,16 +46,21 @@ def collect(source=None, profiles=None) -> dict:
             k for p in profiles if p.get("enabled") for k in p.get("keywords", [])
         )
     )
-    allowed = source["allowed_domains"] if source else None
+    allowed = source["allowed_domains"] if source else [urlsplit(BOARD).hostname]
 
     def permitted(url):
-        if allowed is None:
-            return True
         try:
             _host(url, allowed)
             return True
         except DiscoveryError:
             return False
+
+    def eligible(url):
+        job = job_url(url)
+        if not job:
+            return None
+        domains = allowed if source else [urlsplit(job).hostname]
+        return job if permitted(job) or not source and _host(job, domains) else None
 
     if not permitted(board):
         raise ValueError("Domínio não permitido")
@@ -62,10 +68,10 @@ def collect(source=None, profiles=None) -> dict:
     try:
         mapped = {
             url
-            for link in firecrawl.map_site(board)
+            for link in safe_map_site(board, allowed)
             if permitted(link) and link.startswith(board) and (url := job_url(link))
         }
-    except (RuntimeError, TypeError, ValueError) as exc:
+    except (RuntimeError, TypeError, ValueError, DiscoveryError) as exc:
         errors.append({"board": board, "error": str(exc)})
         mapped = set()
     # shortcut: sample by numeric ID, use pagination for full coverage.
@@ -83,9 +89,7 @@ def collect(source=None, profiles=None) -> dict:
         except (RuntimeError, TypeError, ValueError) as exc:
             errors.append({"query": query, "error": str(exc)})
             continue
-        urls = [
-            url for result in results if permitted(result) and (url := job_url(result))
-        ]
+        urls = [url for result in results if (url := eligible(result))]
         searches.append(
             {"query": query, "results": len(results), "eligible_urls": urls}
         )
@@ -95,9 +99,9 @@ def collect(source=None, profiles=None) -> dict:
 
     for url, origin in candidates.items():
         try:
-            data = firecrawl.scrape(url)
+            data = safe_scrape(url, allowed if source else [urlsplit(url).hostname])
             job = parse_job(url, data, cities, keywords, dental_only=source is None)
-        except RuntimeError as exc:
+        except (RuntimeError, DiscoveryError) as exc:
             errors.append({"source_url": url, "error": str(exc)})
             continue
         except (TypeError, ValueError):

@@ -1,6 +1,21 @@
 import json
+import socket
+
+import pytest
 
 from cli import firecrawl_poc as poc
+
+
+@pytest.fixture(autouse=True)
+def public_network(monkeypatch):
+    from discovery import _last_request
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443))]
+    )
+    monkeypatch.setattr("discovery.time.sleep", lambda _: None)
+    monkeypatch.setattr("discovery.time.monotonic", lambda: 100)
+    _last_request.clear()
 
 
 def test_collect_local_json(monkeypatch, tmp_path):
@@ -18,19 +33,20 @@ def test_collect_local_json(monkeypatch, tmp_path):
             "https://other.gupy.io/jobs/2",
         ]
 
-    def scrape(url):
+    def scrape(url, **kwargs):
         calls.append(url)
         if url == sample[1]:
             raise RuntimeError("Página HTTP 404")
         return {
             "metadata": {
+                "url": url,
                 "jsonLd": {
                     "@type": "JobPosting",
                     "title": "Dentista" if url == first else "Auxiliar",
                     "jobLocation": {
                         "address": {"addressRegion": "RS", "addressLocality": "Canoas"}
                     },
-                }
+                },
             },
             "markdown": "Inscrições abertas até 20 de março de 2027",
         }
@@ -57,7 +73,9 @@ def test_collect_local_json(monkeypatch, tmp_path):
     assert report["jobs"][0]["deadline"] == "2027-03-20"
 
     monkeypatch.setattr(
-        poc.firecrawl, "scrape", lambda _: {"metadata": {}, "markdown": "Sem dados"}
+        poc.firecrawl,
+        "scrape",
+        lambda url, **kwargs: {"metadata": {"url": url}, "markdown": "Sem dados"},
     )
     assert poc.main() == 1
     assert json.loads(output.read_text()) == report

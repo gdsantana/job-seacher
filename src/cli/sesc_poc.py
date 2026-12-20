@@ -10,10 +10,9 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
-from discovery import DiscoveryError, _host
+from discovery import DiscoveryError, _host, safe_scrape
 from domain.decision import PII, TZ
 from domain.gupy_jobs import _norm
-from integrations.firecrawl import scrape
 
 LISTING = "https://www.trabalhenosistema.com.br/vagas/vagas-disponiveis"
 DETAIL = re.compile(
@@ -22,8 +21,9 @@ DETAIL = re.compile(
 OUTPUT = Path("data/sesc-poa.json")
 
 
-def _page(url, wait_for_ms=5000):
-    page = scrape(url, render_html=True, wait_for_ms=wait_for_ms)
+def _page(url, wait_for_ms=5000, allowed=None):
+    allowed = allowed or ["www.trabalhenosistema.com.br"]
+    page = safe_scrape(url, allowed, listing=True, wait_for_ms=wait_for_ms)
     if page["metadata"].get("url") != url:
         raise ValueError("O portal redirecionou a página solicitada")
     return BeautifulSoup(page["html"], "html.parser")
@@ -37,7 +37,11 @@ def collect(source=None, profiles=None):
     except DiscoveryError:
         raise ValueError("Domínio não permitido") from None
     cards = {}
-    page = _page(listing, source.get("wait_for_ms", 5000)) if source else _page(listing)
+    page = (
+        _page(listing, source.get("wait_for_ms", 5000), allowed)
+        if source
+        else _page(listing)
+    )
     for link in page.select("a[href]"):
         url = urljoin(listing, link["href"])
         if DETAIL.fullmatch(url):
@@ -53,6 +57,7 @@ def collect(source=None, profiles=None):
         and fields[1] == "Porto Alegre"
         and re.search(r"\bSESC\b", fields[2], re.IGNORECASE)
     }
+    listed_urls = list(matches)
     if not cards or any(
         len(fields) != 3 or not all(fields) for fields in cards.values()
     ):
@@ -85,20 +90,31 @@ def collect(source=None, profiles=None):
     jobs = []
     for url in selected:
         jobs.append(
-            _job(url, matches[url], source.get("wait_for_ms", 5000) if source else None)
+            _job(
+                url,
+                matches[url],
+                source.get("wait_for_ms", 5000) if source else None,
+                allowed,
+            )
         )
-    return {
+    report = {
         "collected_at": datetime.now(TZ).isoformat(timespec="seconds"),
         "listing_url": listing,
         "cards": len(cards),
+        "listing_complete": not page.select_one(
+            'a[rel="next"], a.next, .pagination a[href]'
+        ),
         "sesc_porto_alegre": len(matches),
         "jobs": jobs,
     }
+    if report["listing_complete"]:
+        report["listed_urls"] = listed_urls
+    return report
 
 
-def _job(url, card, wait_for_ms=None):
+def _job(url, card, wait_for_ms=None, allowed=None):
     role, city, unit = card
-    page = _page(url, wait_for_ms) if wait_for_ms is not None else _page(url)
+    page = _page(url, wait_for_ms, allowed) if wait_for_ms is not None else _page(url)
     headings = [(h.name, h.get_text(" ", strip=True)) for h in page.select("h2,h3")]
     fields = {
         label.rstrip(":"): PII.sub("[contato removido]", value)
@@ -143,7 +159,7 @@ def main():
             json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         tmp.replace(OUTPUT)
-    except (RuntimeError, TypeError, ValueError, OSError) as exc:
+    except (DiscoveryError, RuntimeError, TypeError, ValueError, OSError) as exc:
         print(exc, file=sys.stderr)
         return 1
     print(f"{report['jobs'][0]['role']} | {report['jobs'][0]['employer']} | {OUTPUT}")

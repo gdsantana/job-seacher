@@ -1,5 +1,7 @@
 """Collect supported structured portals into an in-memory report."""
 
+from discovery import DiscoveryError
+
 
 def collect(source: dict, profiles: list[dict]) -> dict:
     if source["id"] == "prefeitura_poa":
@@ -38,5 +40,12 @@ def collect(source: dict, profiles: list[dict]) -> dict:
         else:
             raise ValueError
         return report
-    except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+    except (
+        DiscoveryError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        KeyError,
+        AttributeError,
+    ):
         raise ValueError("Falha ao coletar portal estruturado") from None

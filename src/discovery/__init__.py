@@ -5,6 +5,7 @@ import ipaddress
 import socket
 import threading
 import time
+from contextlib import contextmanager
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -25,6 +26,20 @@ _locks_guard = threading.Lock()
 _last_request = {}
 
 
+@contextmanager
+def _host_slot(host):
+    with _locks_guard:
+        lock = _locks.setdefault(host, threading.Lock())
+    with lock:
+        delay = _last_request.get(host, 0) + 1 - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            yield
+        finally:
+            _last_request[host] = time.monotonic()
+
+
 def _host(url, allowed):
     if not isinstance(url, str) or "\\" in url or any(c.isspace() for c in url):
         raise DiscoveryError("URL inválida")
@@ -36,7 +51,8 @@ def _host(url, allowed):
         raise DiscoveryError("URL inválida") from None
     if parts.scheme not in ("http", "https") or not host or parts.username is not None:
         raise DiscoveryError("URL inválida")
-    if host not in {d.lower().rstrip(".") for d in allowed}:
+    domains = {d.lower().rstrip(".") for d in allowed}
+    if host not in domains:
         raise DiscoveryError("Domínio não permitido")
     return host
 
@@ -57,6 +73,38 @@ def _target(url, allowed):
     return host
 
 
+def safe_scrape(url, allowed, *, listing=False, wait_for_ms=0):
+    """Scrape an allowlisted public target and validate Firecrawl's final URL."""
+    host = _target(url, allowed)
+    with _host_slot(host):
+        try:
+            data = firecrawl.scrape(
+                url,
+                render_html=listing,
+                wait_for_ms=wait_for_ms,
+                preserve_pdf=not listing,
+            )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise DiscoveryError("Falha ao coletar via Firecrawl") from exc
+    final = data.get("metadata", {}).get("url")
+    _target(final, allowed)
+    return data
+
+
+def safe_map_site(url, allowed):
+    host = _target(url, allowed)
+    with _host_slot(host):
+        links = firecrawl.map_site(url)
+    result = []
+    for link in links:
+        try:
+            _host(link, allowed)
+        except DiscoveryError:
+            continue
+        result.append(link)
+    return result
+
+
 class FirecrawlAdapter:
     def __init__(self, source):
         self.allowed = source["allowed_domains"]
@@ -68,28 +116,7 @@ class FirecrawlAdapter:
         return url
 
     def _scrape(self, url, *, listing):
-        host = _target(url, self.allowed)
-        with _locks_guard:
-            lock = _locks.setdefault(host, threading.Lock())
-        with lock:
-            delay = _last_request.get(host, 0) + 1 - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-            try:
-                data = firecrawl.scrape(
-                    url,
-                    render_html=listing,
-                    wait_for_ms=self.wait,
-                    preserve_pdf=not listing,
-                )
-            except (RuntimeError, TypeError, ValueError) as exc:
-                raise DiscoveryError("Falha ao coletar via Firecrawl") from exc
-            finally:
-                _last_request[host] = time.monotonic()
-        final = data["metadata"].get("url")
-        if final != url:
-            _target(final, self.allowed)
-        return data
+        return safe_scrape(url, self.allowed, listing=listing, wait_for_ms=self.wait)
 
     def fetch(self, reference):
         data = self._scrape(reference["url"], listing=False)

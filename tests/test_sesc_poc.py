@@ -1,7 +1,22 @@
 import json
+import socket
+
+import pytest
 
 from cli import sesc_poc
 from integrations import firecrawl
+
+
+@pytest.fixture(autouse=True)
+def public_network(monkeypatch):
+    from discovery import _last_request
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("8.8.8.8", 443))]
+    )
+    monkeypatch.setattr("discovery.time.sleep", lambda _: None)
+    monkeypatch.setattr("discovery.time.monotonic", lambda: 100)
+    _last_request.clear()
 
 
 def test_render_and_check_one_local_sesc_job(monkeypatch, tmp_path):
@@ -33,7 +48,13 @@ def test_render_and_check_one_local_sesc_job(monkeypatch, tmp_path):
             "html": listing if url == sesc_poc.LISTING else detail,
         }
 
-    monkeypatch.setattr(firecrawl, "_post", post)
+    monkeypatch.setattr(
+        firecrawl,
+        "scrape",
+        lambda url, **kw: post(
+            "scrape", {"url": url, "formats": ["html"], "waitFor": kw["wait_for_ms"]}
+        ),
+    )
     assert sesc_poc.main() == 0
     report = json.loads(output.read_text())
     assert report["cards"] == 3 and report["sesc_porto_alegre"] == 1
@@ -47,3 +68,26 @@ def test_render_and_check_one_local_sesc_job(monkeypatch, tmp_path):
     listing = "<p>Carregando vagas</p>"
     assert sesc_poc.main() == 1
     assert json.loads(output.read_text()) == report
+
+
+def test_paginated_listing_omits_incomplete_listed_urls(monkeypatch):
+    listing = '<a rel="next" href="?page=2">Próxima</a><a href="/vaga/vagas-disponiveis/1/2/3/7"><h3>Caixa</h3><h3>Porto Alegre</h3><h3>SESC Centro</h3></a>'
+    detail = "<h2>Cargo</h2><h3>Caixa</h3><h2>Cidade</h2><h3>Porto Alegre</h3><h2>SESC Centro</h2><h3>Porto Alegre</h3><h2>Código</h2><h3>7</h3>"
+    monkeypatch.setattr(
+        sesc_poc,
+        "safe_scrape",
+        lambda url, *a, **kw: {
+            "metadata": {"url": url},
+            "html": listing if url == sesc_poc.LISTING else detail,
+        },
+    )
+    report = sesc_poc.collect(
+        {
+            "id": "sesc_rs",
+            "listing_url": sesc_poc.LISTING,
+            "allowed_domains": ["www.trabalhenosistema.com.br"],
+        },
+        [{"enabled": True, "source_ids": [], "keywords": ["Caixa"]}],
+    )
+    assert report["listing_complete"] is False
+    assert "listed_urls" not in report

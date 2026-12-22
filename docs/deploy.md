@@ -6,43 +6,27 @@ Após uma release estável ser publicada, o workflow testa os projetos, publica 
 
 ## Primeira instalação
 
-O Firecrawl é independente do Job Searcher e precisa estar iniciado antes dele. Na VM, autentique o GitHub CLI e faça login no GHCR com `read:packages` para baixar as imagens privadas.
+O instalador usa `curl` para obter a release e Docker Compose para baixar e iniciar o Firecrawl e o Job Searcher. Requer Bash, Python 3, `curl`, `tar`, `flock`, `ss` e Docker com Compose. As imagens do Job Searcher no GHCR são privadas: crie um token com `read:packages` e faça login sem colocá-lo no histórico do shell:
 
 ```sh
-gh auth login --hostname github.com --web --scopes repo,read:packages
-gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
+docker login ghcr.io -u gdsantana
 ```
 
-O token não aparece nos argumentos do processo nem no histórico do shell. Use um diretório Firecrawl novo e privado para obter o Compose da mesma release, sem clonar o repositório. Substitua `TAG` pela tag estável desejada.
+Informe o token quando solicitado. Depois, instale a última release:
 
 ```sh
-mkdir -m 700 ~/firecrawl-job-searcher
-cd ~/firecrawl-job-searcher
-gh api 'repos/gdsantana/job-seacher/contents/deploy/firecrawl.compose.yaml?ref=TAG' --jq .content | base64 -d > firecrawl.compose.yaml
-umask 077
-test ! -e .env || { echo '.env já existe; preserve a senha atual.' >&2; exit 1; }
-printf 'POC_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
-docker compose --project-name job-searcher-firecrawl-poc --env-file .env -f firecrawl.compose.yaml up -d
+curl -fsSL https://github.com/gdsantana/job-seacher/releases/latest/download/install.sh -o /tmp/job-searcher-install.sh && bash /tmp/job-searcher-install.sh
 ```
 
-Guarde a senha do Firecrawl separadamente da senha do GHCR. Use a mesma senha ao recriar a instância com seu banco existente. O projeto Compose explícito mantém a rede esperada pelo Job Searcher, `job-searcher-firecrawl-poc_default`. Não publique a porta da API além de loopback.
+O instalador sem `gh` estará disponível na próxima release que contenha estas alterações; a release `v0.1.0` ainda exige `gh`. Para selecionar uma versão, passe sua tag ao script baixado. O instalador exige um diretório de destino vazio e ausência de volume ou containers prévios do projeto `job-searcher`.
 
-Com `gh` e Docker já autenticados, baixe e execute o instalador.
-
-```sh
-install_dir=$(mktemp -d)
-gh release download TAG --repo gdsantana/job-seacher --pattern install.sh --dir "$install_dir"
-bash "$install_dir/install.sh" TAG
-rm -rf "$install_dir"
-```
-
-O instalador exige Bash, Docker Compose, `gh`, `ss`, `flock` e `tar`, além de diretório de destino vazio, rede externa do Firecrawl existente e ausência de volume ou containers prévios com o projeto `job-searcher`. Ele cria `.env` com permissão restrita a partir de `.env.example` e pede outra porta se a padrão estiver ocupada. O volume `job-searcher_collector_data` guarda o SQLite. Hermes, Discord e fontes reais ficam desligados até revisão e configuração deliberada.
+Se a rede padrão do Firecrawl não existir, ele cria `~/firecrawl-job-searcher`, gera uma senha em `.env` com acesso restrito e inicia o Firecrawl. Se o diretório já existir sem a rede, interrompe para preservar a instalação existente. Guarde a senha e use a mesma ao recriar a instância com seu banco. Uma rede Firecrawl existente é reutilizada; uma rede personalizada precisa existir antes da instalação. O SQLite fica no volume `job-searcher_collector_data`. Hermes, Discord e fontes reais ficam desligados até configuração e validação.
 
 O Compose publica a porta web em `127.0.0.1:4100` por padrão. Se o proxy estiver em outro LXC, defina `WEB_BIND_ADDRESS` no `~/job-searcher/.env` como o IP privado da VM e limite o firewall para aceitar essa porta apenas do proxy. Recrie o serviço web após a alteração. Encaminhe todo o tráfego para a porta web. O Nginx do container já encaminha `/api/` para a API interna. Confirme a rota e a autenticação antes de habilitar o acesso aos usuários.
 
 ## Atualização, logs e recuperação
 
-Após revisar a release, no diretório instalado rode `./update-homelab.sh`. Sem argumento ele escolhe a última release estável. Para escolher uma versão, passe a tag. O script mostra o alvo e pede confirmação, valida a configuração, cria e verifica um backup SQLite antes da migração e informa a localização do backup. Ele exige `gh`, Docker Compose, `flock`, `sha256sum`, `tar` e Python 3.
+Após revisar a release, no diretório instalado rode `./update-homelab.sh`. Sem argumento ele escolhe a última release estável. Para escolher uma versão, passe a tag. O script mostra o alvo e pede confirmação, valida a configuração, cria e verifica um backup SQLite antes da migração e informa a localização do backup. Ele exige `curl`, Docker Compose, `flock`, `sha256sum`, `tar` e Python 3.
 
 Para acompanhar os serviços, rode:
 

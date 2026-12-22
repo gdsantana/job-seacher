@@ -25,14 +25,18 @@ def _fake_commands(tmp_path, bundle):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     commands = {
-        "gh": """#!/bin/bash
-if [[ "$1" == release && "$2" == view ]]; then printf '%s\\n' "$RELEASE_TAG"; exit 0; fi
-if [[ "$1" == release && "$2" == download ]]; then
-  while [[ $# -gt 0 ]]; do case "$1" in --dir) dir=$2; shift 2 ;; *) shift ;; esac; done
-  cp "$RELEASE_BUNDLE" "$dir/job-searcher-deploy.tar.gz"
-  exit 0
-fi
-exit 2
+        "curl": """#!/bin/bash
+url=
+out=
+while [[ $# -gt 0 ]]; do
+  case "$1" in -o) out=$2; shift 2 ;; http*) url=$1; shift ;; *) shift ;; esac
+done
+case "$url" in
+  */releases/latest|*/releases/tags/*) printf '{"tag_name":"%s","draft":false,"prerelease":false}\\n' "$RELEASE_TAG" ;;
+  */job-searcher-deploy.tar.gz) cp "$RELEASE_BUNDLE" "$out" ;;
+  */deploy/firecrawl.compose.yaml) printf 'services: {}\\n' > "$out" ;;
+  *) exit 1 ;;
+esac
 """,
         "ss": "#!/bin/bash\nexit 0\n",
         "docker": """#!/bin/bash
@@ -46,7 +50,7 @@ fi
 case "$*" in
   *"volume ls"*) printf '%s\\n' "" ;;
   *"ps -aq"*) printf '%s\\n' "" ;;
-  *"network inspect"*) printf '%s\\n' "[]" ;;
+  *"network inspect"*) [[ "$MISSING_NETWORK" != 1 ]] || exit 1; printf '%s\\n' "[]" ;;
   *"run"*"--entrypoint python"*) cat "$BACKUP_DB" ;;
 esac
 if [[ " $* " == *" $FAIL_MATCH "* && -n "$FAIL_MATCH" ]]; then exit 1; fi
@@ -71,6 +75,7 @@ exit 0
         "COMMAND_LOG": str(tmp_path / "commands.log"),
         "BACKUP_DB": str(db),
         "FAIL_MATCH": "",
+        "MISSING_NETWORK": "",
     }
     return env, tmp_path / "commands.log"
 
@@ -163,3 +168,24 @@ def test_failed_backup_prevents_migration_and_version_marker(tmp_path):
     commands = log.read_text()
     assert "BACKUP" in commands
     assert "MIGRATION" not in commands
+
+
+def test_install_creates_firecrawl_when_network_is_missing(tmp_path):
+    release = _release(tmp_path, "v0.1.0")
+    env, log = _fake_commands(tmp_path, release / "job-searcher-deploy.tar.gz")
+    Path(env["HOME"]).mkdir()
+    env["MISSING_NETWORK"] = "1"
+    result = _run("bash", str(release / "install.sh"), "v0.1.0", str(tmp_path / "instance"), env=env)
+    assert result.returncode == 0, result.stderr
+    firecrawl = Path(env["HOME"]) / "firecrawl-job-searcher"
+    assert (firecrawl / ".env").stat().st_mode & 0o777 == 0o600
+    assert "--project-name job-searcher-firecrawl-poc" in log.read_text()
+
+
+def test_install_selects_latest_release_without_gh(tmp_path):
+    release = _release(tmp_path, "v0.1.0")
+    env, _ = _fake_commands(tmp_path, release / "job-searcher-deploy.tar.gz")
+    Path(env["HOME"]).mkdir()
+    result = _run("bash", str(release / "install.sh"), env=env)
+    assert result.returncode == 0, result.stderr
+    assert (Path(env["HOME"]) / "job-searcher/.job-searcher/deployed-version").read_text() == "v0.1.0\n"

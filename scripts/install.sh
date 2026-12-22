@@ -3,7 +3,7 @@ set -Eeuo pipefail
 set +x
 
 main() {
-  for command in gh tar docker flock ss; do
+  for command in curl python3 tar docker flock ss; do
     command -v "$command" >/dev/null || { echo "Comando ausente: $command" >&2; exit 1; }
   done
   [[ $# -le 2 ]] || { echo 'Uso: bash install.sh [vX.Y.Z] [diretório]' >&2; exit 1; }
@@ -14,7 +14,8 @@ main() {
     [[ -d $root && -z $(find "$root" -mindepth 1 -maxdepth 1 -print -quit) ]] || { echo 'Escolha um diretório vazio.' >&2; exit 1; }
   fi
   root=$(mkdir -p "$root" && cd "$root" && pwd)
-  [[ -z $tag ]] && tag=$(gh release view --repo "$repo" --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+  local release_url="https://api.github.com/repos/$repo/releases"
+  [[ -z $tag ]] && tag=$(curl -fsSL "$release_url/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
   [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Informe uma tag estável no formato vX.Y.Z.' >&2; exit 1; }
 
   local lock_dir=${XDG_RUNTIME_DIR:-$HOME/.cache}/job-searcher network=${FIRECRAWL_NETWORK:-job-searcher-firecrawl-poc_default} web_port=${WEB_HOST_PORT:-4100}
@@ -24,7 +25,6 @@ main() {
   exec 9>"$lock_dir/install.lock"
   flock -n 9 || { echo 'Outra instalação está em andamento.' >&2; exit 1; }
   docker info >/dev/null
-  docker network inspect "$network" >/dev/null || { echo "Rede Docker ausente: $network" >&2; exit 1; }
   while IFS= read -r volume; do
     [[ $volume != job-searcher_collector_data ]] || { echo 'Já existe um volume de dados do job-searcher.' >&2; exit 1; }
   done < <(docker volume ls --format '{{.Name}}')
@@ -40,8 +40,8 @@ main() {
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' EXIT
   bundle="$work/job-searcher-deploy.tar.gz"
-  gh release view "$tag" --repo "$repo" --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName' | grep -Fxq "$tag" || { echo 'Release indisponível ou instável.' >&2; exit 1; }
-  gh release download "$tag" --repo "$repo" --pattern job-searcher-deploy.tar.gz --dir "$work"
+  curl -fsSL "$release_url/tags/$tag" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["tag_name"] == sys.argv[1] and not r["draft"] and not r["prerelease"]' "$tag" || { echo 'Release indisponível ou instável.' >&2; exit 1; }
+  curl -fsSL "https://github.com/$repo/releases/download/$tag/job-searcher-deploy.tar.gz" -o "$bundle"
   local expected=(compose.yml update-homelab.sh version .env.example config/sources.yaml config/profiles.yaml)
   mapfile -t members < <(tar -tzf "$bundle" | LC_ALL=C sort)
   mapfile -t expected_sorted < <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)
@@ -50,6 +50,15 @@ main() {
   tar -xzf "$bundle" -C "$work" "${expected[@]}"
   for file in "${expected[@]}"; do [[ -f $work/$file && ! -L $work/$file ]] || { echo 'Pacote de deploy inválido.' >&2; exit 1; }; done
   [[ $(cat "$work/version") == "$tag" ]] || { echo 'Versão do pacote incompatível com a release.' >&2; exit 1; }
+
+  if ! docker network inspect "$network" >/dev/null 2>&1; then
+    [[ $network == job-searcher-firecrawl-poc_default ]] || { echo "Rede Docker ausente: $network" >&2; exit 1; }
+    local firecrawl_dir=$HOME/firecrawl-job-searcher
+    [[ ! -e $firecrawl_dir && ! -L $firecrawl_dir ]] || { echo "Rede ausente e diretório já existe: $firecrawl_dir. Verifique o Firecrawl antes de continuar." >&2; exit 1; }
+    curl -fsSL "https://raw.githubusercontent.com/$repo/$tag/deploy/firecrawl.compose.yaml" -o "$work/firecrawl.compose.yaml"
+    (umask 077; mkdir "$firecrawl_dir"; cp "$work/firecrawl.compose.yaml" "$firecrawl_dir/firecrawl.compose.yaml"; python3 -c 'import secrets; print("POC_DB_PASSWORD=" + secrets.token_hex(24))' > "$firecrawl_dir/.env")
+    docker compose --project-name job-searcher-firecrawl-poc --env-file "$firecrawl_dir/.env" -f "$firecrawl_dir/firecrawl.compose.yaml" up -d
+  fi
 
   (cd "$work" && cp --parents "${expected[@]}" "$root/")
   chmod 755 "$root/config"

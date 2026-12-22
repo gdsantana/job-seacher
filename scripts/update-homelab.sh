@@ -3,7 +3,7 @@ set -Eeuo pipefail
 set +x
 trap 'echo "Atualização interrompida. Verifique os serviços e o banco antes de continuar; não reverta imagens sem validar a migração. Consulte o backup para recuperação." >&2' ERR
 
-for command in gh docker flock sha256sum tar python3; do
+for command in curl docker flock sha256sum tar python3; do
   command -v "$command" >/dev/null || { echo "Comando ausente: $command" >&2; exit 1; }
 done
 assume_yes=false
@@ -24,16 +24,15 @@ mkdir -p .job-searcher
 exec 9>.job-searcher/update.lock
 flock -n 9 || { echo 'Outra atualização está em andamento.' >&2; exit 1; }
 repo=gdsantana/job-seacher
+release_url="https://api.github.com/repos/$repo/releases"
 if [[ -z $tag ]]; then
-  tag=$(gh release view --repo "$repo" --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+  tag=$(curl -fsSL "$release_url/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
 fi
 [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Escolha uma release estável vX.Y.Z.' >&2; exit 1; }
-resolved=$(gh release view "$tag" --repo "$repo" --json tagName,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
-[[ $resolved == "$tag" ]] || { echo 'A release solicitada não corresponde à tag recebida.' >&2; exit 1; }
+curl -fsSL "$release_url/tags/$tag" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["tag_name"] == sys.argv[1] and not r["draft"] and not r["prerelease"]' "$tag" || { echo 'Release indisponível ou instável.' >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-gh release download "$tag" --repo "$repo" --pattern job-searcher-deploy.tar.gz --dir "$work"
-mv "$work/job-searcher-deploy.tar.gz" "$work/deploy.tar.gz"
+curl -fsSL "https://github.com/$repo/releases/download/$tag/job-searcher-deploy.tar.gz" -o "$work/deploy.tar.gz"
 expected=(compose.yml update-homelab.sh version .env.example config/sources.yaml config/profiles.yaml)
 mapfile -t members < <(tar -tzf "$work/deploy.tar.gz" | LC_ALL=C sort)
 mapfile -t expected_sorted < <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)

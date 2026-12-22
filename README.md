@@ -6,7 +6,7 @@ O projeto está em desenvolvimento: as fontes reais e os alertas precisam ser co
 
 ## Instalação no homelab
 
-É necessário ter Bash, Docker com Compose, GitHub CLI (`gh`) autenticado, `tar`, `flock` e `ss`. Inicie o Firecrawl e crie sua rede Docker primeiro, seguindo o [guia de implantação](docs/deploy.md). O instalador usa `~/job-searcher`, exige que o diretório esteja vazio e não substitui uma instalação existente.
+É necessário ter Bash, Docker com Compose, `curl`, Python 3, `tar`, `flock` e `ss`. Faça login no GHCR para acessar as imagens privadas, conforme o [guia de implantação](docs/deploy.md). O instalador usa `~/job-searcher`, exige que o diretório esteja vazio e não substitui uma instalação existente.
 
 Baixe o instalador público da última release estável e execute-o:
 
@@ -14,7 +14,7 @@ Baixe o instalador público da última release estável e execute-o:
 curl -fsSL https://github.com/gdsantana/job-seacher/releases/latest/download/install.sh -o /tmp/job-searcher-install.sh && bash /tmp/job-searcher-install.sh
 ```
 
-O instalador da release atual baixa o pacote com `gh` e as imagens com Docker. As imagens no GHCR ainda exigem autenticação; faça login no registro conforme o [guia de implantação](docs/deploy.md). O instalador cria o arquivo de configuração e inicia os serviços. O dashboard fica disponível em `http://127.0.0.1:4100` na máquina instalada; para acesso por proxy ou outra máquina, consulte o guia. Para atualizar uma instalação existente, execute `cd ~/job-searcher && ./update-homelab.sh`.
+O instalador baixa o pacote com `curl`, instala o Firecrawl quando necessário e usa Docker para baixar e iniciar as imagens. Ele preserva uma rede Firecrawl existente e cria o arquivo de configuração. A instalação sem `gh` estará disponível após publicar uma release que inclua esta alteração; a release `v0.1.0` ainda usa `gh`. O dashboard fica disponível em `http://127.0.0.1:4100` na máquina instalada; para acesso por proxy ou outra máquina, consulte o guia. Para atualizar uma instalação existente, execute `cd ~/job-searcher && ./update-homelab.sh`.
 
 ## Desenvolvimento
 

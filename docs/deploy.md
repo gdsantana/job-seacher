@@ -1,12 +1,12 @@
 # Publicação e instalação no homelab
 
-No repositório privado `gdsantana/job-seacher`, a regra [main-owner-only](https://github.com/gdsantana/job-seacher/settings/rules/30070488) permite que apenas `gdsantana` atualize a `main` por push ou merge. O Release Please usa `pull-requests: write` para abrir ou atualizar uma PR de release em outra branch. O proprietário revisa e faz o merge. O commit que ativa esse workflow inclui `Release-As: 0.1.0` para a primeira versão.
+No repositório público `gdsantana/job-seacher`, as regras da `main` exigem PR e restringem a atualização ao proprietário. O Release Please usa `pull-requests: write` para abrir ou atualizar uma PR de release em outra branch. O proprietário revisa e faz o merge.
 
 Após uma release estável ser publicada, o workflow testa os projetos, publica `job-searcher-backend` e `job-searcher-web` no GHCR para `linux/amd64` e `linux/arm64`, anexa `install.sh` e, por último, `job-searcher-deploy.tar.gz`. Se a execução falhar antes de anexar o bundle, use `workflow_dispatch` com a tag estável correspondente. O workflow recusa tags instáveis e não substitui um bundle já publicado.
 
 ## Primeira instalação
 
-O Firecrawl é independente do Job Searcher e precisa estar iniciado antes dele. Na VM, autentique o GitHub CLI com leitura do repositório privado e `read:packages`. Faça login no GHCR antes de baixar arquivos ou imagens privadas.
+O Firecrawl é independente do Job Searcher e precisa estar iniciado antes dele. Na VM, autentique o GitHub CLI e faça login no GHCR com `read:packages` para baixar as imagens privadas.
 
 ```sh
 gh auth login --hostname github.com --web --scopes repo,read:packages

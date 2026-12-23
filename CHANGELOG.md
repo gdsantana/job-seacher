@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/gdsantana/job-seacher/compare/v0.1.0...v0.2.0) (2026-12-22)
+
+
+### Features
+
+* instala serviços com curl e Docker Compose ([5a50093](https://github.com/gdsantana/job-seacher/commit/5a500939e3211370a673538c969a3d70f99367b7))
+
 ## 0.1.0 (2026-12-20)
 
 

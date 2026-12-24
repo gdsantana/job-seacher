@@ -127,10 +127,188 @@ def test_image_only_pdf_runs_ocr(monkeypatch):
     assert extract(pdf, "application/pdf")[0]["text"] == "Imagem lida"
 
 
-def test_low_confidence_ocr_requires_review(monkeypatch):
-    response = subprocess.CompletedProcess(
-        [], 0, stdout=b"header\n5\t1\t1\t1\t1\t1\t5\t5\t5\t5\t42.4\tA1"
+def _tsv(words, confidence):
+    rows = [
+        f"5\t1\t1\t1\t1\t{number}\t5\t5\t5\t5\t{confidence}\t{word}"
+        for number, word in enumerate(words.split(), 1)
+    ]
+    return subprocess.CompletedProcess(
+        [], 0, stdout="\n".join(["header", *rows]).encode()
     )
-    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: response)
+
+
+def _picture(shade=200):
+    import pymupdf
+
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 40), False)
+    pix.clear_with(shade)
+    return pix.tobytes("png")
+
+
+def _pdf(*pages, rotation=0):
+    """Build a PDF from (text, image, text position) tuples."""
+    import pymupdf
+
+    with pymupdf.open() as doc:
+        for text, image, position in pages:
+            page = doc.new_page()
+            if image:
+                page.insert_image(
+                    pymupdf.Rect(50, 100, 350, 300), stream=image, keep_proportion=False
+                )
+            if text:
+                page.insert_text(position, text)
+            page.set_rotation(rotation)
+        return doc.tobytes()
+
+
+HEADER = (50, 50)
+OVER_IMAGE = (100, 200)
+
+
+@pytest.mark.parametrize("words", ["A1", "ES", "Dentista Porto Alegre"])
+def test_unreadable_region_keeps_text_layer_as_partial(monkeypatch, words):
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: _tsv(words, 42.4))
+    pages = extract(sample_pdf(), "application/pdf")
+    assert pages[3] == {
+        "page": 4,
+        "text": "Tabela de cargos - A1",
+        "method": "ocr_partial",
+    }
+    assert pages[0]["method"] == pages[8]["method"] == "text"
+    assert "15/01/2027" in pages[8]["text"]
+
+
+@pytest.mark.parametrize(
+    "words,confidence,width,method",
+    [
+        ("", 0, 300, "text"),
+        ("— |", 20, 300, "text"),
+        ("ES e", 20, 130, "text"),
+        ("ES e", 20, 300, "ocr_partial"),
+        ("20h", 20, 130, "ocr_partial"),
+        ("Dentista", 20, 130, "ocr_partial"),
+        ("ab cd ef gh", 20, 130, "ocr_partial"),
+    ],
+)
+def test_logo_is_not_partial_but_possible_content_is(
+    monkeypatch, words, confidence, width, method
+):
+    import pymupdf
+
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(1)
+        return _tsv(words, confidence)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pymupdf.open() as doc:
+        for _ in range(2):
+            page = doc.new_page()
+            page.insert_text(HEADER, "Edital de dentista")
+            page.insert_image(
+                pymupdf.Rect(50, 100, 50 + width, 230),
+                stream=_picture(),
+                keep_proportion=False,
+            )
+        content = doc.tobytes()
+    pages = extract(content, "application/pdf")
+    assert len(calls) == 1
+    assert [(p["text"], p["method"]) for p in pages] == [
+        ("Edital de dentista", method)
+    ] * 2
+
+
+def test_oversized_image_is_partial(monkeypatch):
+    monkeypatch.setattr("extraction.MAX_PAGE_PIXELS", 10_000)
+    pages = extract(sample_pdf(), "application/pdf")
+    assert pages[3]["method"] == "ocr_partial"
+
+
+@pytest.mark.parametrize("words", ["Borrado", ""])
+def test_unreadable_image_page_does_not_discard_document(monkeypatch, words):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _tsv(words, 20))
+    pdf = _pdf(("Edital de dentista", None, HEADER), (None, _picture(), None))
+    assert extract(pdf, "application/pdf") == [
+        {"page": 1, "text": "Edital de dentista", "method": "text"},
+        {"page": 2, "text": "", "method": "ocr_unreadable"},
+    ]
     with pytest.raises(ValueError, match="Unable to extract document"):
+        extract(_pdf((None, _picture(), None)), "application/pdf")
+    with pytest.raises(ValueError, match="Unable to extract document"):
+        extract(_picture(), "image/png")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        FileNotFoundError("tesseract"),
+        subprocess.CalledProcessError(1, "tesseract"),
+        subprocess.TimeoutExpired("tesseract", 30),
+    ],
+)
+def test_ocr_process_failure_rejects_document(monkeypatch, error):
+    def run(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ValueError, match="^Unable to extract document$"):
         extract(sample_pdf(), "application/pdf")
+
+
+def test_repeated_image_is_read_once(monkeypatch):
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(1)
+        return _tsv("Prefeitura", 95)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    pages = extract(
+        _pdf(
+            ("Um", _picture(), HEADER),
+            ("Dois", _picture(), HEADER),
+            ("Outra", _picture(90), HEADER),
+        ),
+        "application/pdf",
+    )
+    assert len(calls) == 2
+    assert [p["text"] for p in pages] == [
+        "Um\nPrefeitura",
+        "Dois\nPrefeitura",
+        "Outra\nPrefeitura",
+    ]
+    assert {p["method"] for p in pages} == {"ocr"}
+
+
+@pytest.mark.parametrize("rotation", [0, 90])
+def test_repeated_background_does_not_copy_text_between_pages(monkeypatch, rotation):
+    calls = []
+
+    def run(*args, **kwargs):
+        calls.append(1)
+        return _tsv("Segredo", 95)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    pages = extract(
+        _pdf(
+            ("Segredo", _picture(), OVER_IMAGE),
+            ("Dois", _picture(), OVER_IMAGE),
+            rotation=rotation,
+        ),
+        "application/pdf",
+    )
+    assert len(calls) == 1
+    assert pages[1] == {"page": 2, "text": "Dois", "method": "text"}
+
+
+def test_unreadable_pages_are_never_selected_for_analysis():
+    from domain.decision import select_pages
+
+    pages = [
+        {"page": 1, "text": "Edital de dentista"},
+        {"page": 2, "text": ""},
+    ]
+    selected = select_pages(pages, [{"keywords": ["dentista"]}])
+    assert [p["page"] for p in selected] == [1]

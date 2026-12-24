@@ -67,7 +67,7 @@ profiles:
 ```
 
 - `source_ids: []` abrange todas as fontes ativas. Uma lista preenchida restringe o perfil aos IDs conhecidos e ativos nela. Um perfil desativado não participa da decisão.
-- `accepted_modalities: []` sinaliza preferência pendente. Confirmar o significado de modalidade e os valores aceitos com o usuário. Enquanto faltar região ou modalidade, reter oportunidades plausíveis para revisão. Para o teste fictício, usar `preferred_cities: [Porto Alegre]` e `accepted_modalities: [presencial]`.
+- `accepted_modalities: []` aceita qualquer modalidade. Com uma lista preenchida, outras modalidades perdem os pontos correspondentes, e uma modalidade não informada continua pontuando. Enquanto faltar região, reter oportunidades plausíveis para revisão. O arquivo distribuído inclui ainda especialidades como ortodontista e endodontista e exclui cargos auxiliares. Para o teste fictício, usar `preferred_cities: [Porto Alegre]` e `accepted_modalities: [presencial]`.
 - Exigir ID único, termos de busca, pesos não negativos com máximo total de 100 e `0 <= review_threshold < keep_threshold <= notify_threshold <= 100`. A pontuação de cargo usa apenas um dos dois pesos. Versionar a configuração efetiva por perfil.
 - Para incluir outro perfil, copiar a estrutura com novo ID e critérios, validar e reavaliar as versões persistidas. Exemplo de teste de sobreposição — um segundo perfil com `keywords: [odontopediatra, odontopediatria]` também encontra a oportunidade do edital 42/2026.
 
@@ -76,7 +76,9 @@ profiles:
 | Comando | Efeito |
 |---|---|
 | `job-searcher config validate` | Informar erros por arquivo, ID e campo, sem imprimir segredos |
-| `job-searcher sources list` | Exibir estado, agenda, último sucesso e erro por fonte |
+| `job-searcher sources list` | Exibir estado, agenda, último sucesso e diagnóstico da falha por fonte |
+| `job-searcher tasks retry ID` ou `--all` | Reabrir tarefas em revisão, exceto entregas |
+| `job-searcher health` | Sair com código 0 somente se o agendador e o processador avançaram nos últimos 10 minutos |
 | `job-searcher sources test sesc_rs` | Mostrar amostra de referências e anexos sem publicar ou alterar checkpoint |
 | `job-searcher sources run vila_nova` | Executar um ciclo de uma fonte ativa pelo fluxo normal |
 | `job-searcher profiles reprocess odontologia` | Reavaliar o texto salvo sob as regras vigentes, respeitando entregas anteriores |

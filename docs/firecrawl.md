@@ -14,7 +14,31 @@ export POC_DB_PASSWORD="$(openssl rand -hex 24)"
 docker compose -f deploy/firecrawl.compose.yaml up -d
 ```
 
-Se os contêineres já existem e estão parados, use apenas `POC_DB_PASSWORD=unused docker compose -f deploy/firecrawl.compose.yaml start`. O valor temporário satisfaz a leitura do Compose. O comando `start` mantém as credenciais originais. Os nomes do projeto Docker e da variável preservam a instalação das provas iniciais.
+Se os contêineres já existem e estão parados, use apenas `POC_DB_PASSWORD=unused docker compose -f deploy/firecrawl.compose.yaml start`. O valor temporário satisfaz a leitura do Compose. O comando `start` mantém as credenciais originais. Os serviços voltam sozinhos quando o Docker reinicia, exceto se você os parou com `stop`. Os nomes do projeto Docker e da variável preservam a instalação das provas iniciais.
+
+## Religar após reiniciar a VM
+
+Instalações feitas até a `v0.2.0` não têm política de reinício: após reiniciar a VM, o Firecrawl fica parado enquanto o coletor volta e falha. O atualizador não altera `~/firecrawl-job-searcher`. Aplique a política uma vez aos containers existentes, sem recriá-los nem reiniciá-los:
+
+```sh
+docker ps -aq --filter label=com.docker.compose.project=job-searcher-firecrawl-poc | xargs -r docker update --restart unless-stopped
+```
+
+O filtro limita o comando aos containers do Firecrawl. Se eles estiverem parados, inicie-os em seguida. Inclua também `restart: unless-stopped` em cada serviço de `~/firecrawl-job-searcher/firecrawl.compose.yaml`, ou a política se perde quando os containers forem recriados.
+
+## Medir antes de limitar recursos
+
+O Compose não limita CPU e memória do Firecrawl. A API inicia vários processos e o Playwright abre um navegador, e ainda não há medição que justifique um valor. Um limite baixo faria o sistema encerrar processos durante a coleta. Durante ciclos reais, acompanhe:
+
+```sh
+docker stats $(docker ps -q --filter label=com.docker.compose.project=job-searcher-firecrawl-poc)
+```
+
+Anote o pico de cada serviço e adicione `mem_limit` com folga sobre ele. Depois confirme que nenhum foi encerrado por falta de memória com:
+
+```sh
+docker ps -aq --filter label=com.docker.compose.project=job-searcher-firecrawl-poc | xargs -r docker inspect -f '{{.Name}} {{.State.OOMKilled}}'
+```
 
 ## Validar sem publicar
 
@@ -38,7 +62,7 @@ Os testes de fonte mostram referências da listagem e dispensam Hermes e Discord
 
 - O cliente limita a resposta a 16 MiB e o adaptador aceita até 10 milhões de bytes por documento. Os tempos de conexão e leitura são de 5 e 65 segundos. O coletor serializa chamadas por domínio com intervalo de um segundo por processo.
 - Se o Firecrawl falhar, a descoberta registra a tentativa e mantém o último lote. Tarefas de leitura têm até cinco tentativas antes de revisão. Uma listagem sem links exige um seletor de vazio reconhecido. Não existe acesso direto de contingência.
-- O coletor confere os domínios, a resolução pública do destino inicial e a URL final informada. O Firecrawl segue os redirecionamentos internos. Validar a política de saída da rede do serviço antes de ativar fontes.
+- O coletor confere os domínios, a resolução pública do destino inicial e a URL final informada. O Firecrawl segue os redirecionamentos internos. Validar a [política de saída da rede](deploy.md#saída-de-rede-do-firecrawl) do serviço antes de ativar fontes.
 - Os detalhes web viram Markdown. Para PDFs, o Firecrawl entrega o arquivo original. Uma resposta HTML no lugar de uma URL de PDF gera erro. Imagens avulsas ainda precisam de validação de transporte pelo Firecrawl.
 
 ## Amostras locais em JSON

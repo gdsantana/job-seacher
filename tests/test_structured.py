@@ -1,4 +1,5 @@
 import socket
+from types import SimpleNamespace
 
 import pytest
 
@@ -93,6 +94,11 @@ def test_portal_to_database(monkeypatch, tmp_path, portal):
         "source_ids": [],
         "keywords": ["dentista"],
         "preferred_cities": ["Porto Alegre"],
+        "accepted_modalities": [],
+        "weights": {"priority_role": 50, "role": 35, "city": 30, "modality": 20},
+        "review_threshold": 40,
+        "keep_threshold": 60,
+        "notify_threshold": 85,
     }
     roles = ["Dentista", "Dentista Pediatra", "Enfermeiro"]
     if portal == "gupy":
@@ -190,3 +196,186 @@ def test_gupy_search_limit(monkeypatch):
     )
     collect(source, profiles)
     assert len(calls) == 20
+
+
+BOARD = "https://oralsin.gupy.io/"
+GUPY = {
+    "id": "gupy",
+    "name": "Gupy",
+    "listing_url": BOARD,
+    "allowed_domains": ["oralsin.gupy.io"],
+}
+DENTIST = {
+    "id": "odonto",
+    "enabled": True,
+    "source_ids": [],
+    "keywords": ["dentista"],
+    "priority_keywords": [],
+    "excluded_terms": [],
+    "preferred_cities": ["Porto Alegre"],
+    "accepted_modalities": [],
+    "weights": {"priority_role": 50, "role": 35, "city": 30, "modality": 20},
+    "review_threshold": 40,
+    "keep_threshold": 60,
+    "notify_threshold": 85,
+}
+
+
+def ad(url, title="Dentista"):
+    return {
+        "metadata": {
+            "url": url,
+            "jsonLd": {
+                "@type": "JobPosting",
+                "title": title,
+                "hiringOrganization": {"name": "Clínica"},
+                "jobLocation": {
+                    "address": {
+                        "addressRegion": "RS",
+                        "addressLocality": "Porto Alegre",
+                    }
+                },
+                "validThrough": "2099-01-18",
+            },
+        },
+        "markdown": "Inscrições abertas até 12 de fevereiro de 2099",
+    }
+
+
+@pytest.fixture
+def portal(monkeypatch):
+    """Offline Gupy: `pages` overrides the default ad of each URL."""
+    from cli import firecrawl_poc as poc
+
+    fake = SimpleNamespace(links={}, results=[], pages={}, calls=[], queries=[])
+
+    def map_site(url):
+        links = fake.links.get(url, [])
+        if isinstance(links, Exception):
+            raise links
+        return links
+
+    def scrape(url, **_):
+        fake.calls.append(url)
+        page = fake.pages.get(url, ad(url))
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    def search(query, _):
+        fake.queries.append(query)
+        return fake.results
+
+    monkeypatch.setattr(poc.firecrawl, "map_site", map_site)
+    monkeypatch.setattr(poc.firecrawl, "scrape", scrape)
+    monkeypatch.setattr(poc.firecrawl, "search", search)
+    return fake
+
+
+def urls(*numbers, board=BOARD):
+    return [f"{board}jobs/{n}" for n in numbers]
+
+
+def test_gupy_isolates_failed_items(portal):
+    good, broken, down, gone, removed = urls(1, 2, 3, 4, 5)
+    portal.links[BOARD] = [good, broken, down, gone, removed]
+    portal.pages = {
+        broken: {"metadata": {"url": broken}, "markdown": "private"},
+        down: RuntimeError("private"),
+        gone: RuntimeError("Página HTTP 404"),
+        removed: RuntimeError("Página HTTP 410"),
+    }
+    report = collect(GUPY, [DENTIST])
+    assert [job["source_url"] for job in report["jobs"]] == [good]
+    assert {e["source_url"] for e in report["errors"]} == {broken, down}
+    assert "private" not in str(report["errors"])
+    assert set(report["rejected"]) == {gone, removed}
+
+    portal.links[BOARD] = [broken, down]
+    with pytest.raises(ValueError, match="Falha ao coletar"):
+        collect(GUPY, [DENTIST])
+    portal.links[BOARD] = RuntimeError("private")
+    portal.results = [good]
+    with pytest.raises(ValueError, match="Falha ao coletar"):
+        collect(GUPY, [DENTIST])
+
+
+def test_gupy_coverage_prioritizes_known_jobs(portal):
+    portal.links[BOARD] = urls(*range(100, 160))
+    portal.results = urls(110)
+    known = [*urls(1), "https://evil.gupy.io/jobs/1", *urls(2)]
+    report = collect(GUPY, [DENTIST], known)
+    assert len(portal.calls) == report["attempted"] == 30
+    assert portal.calls[:4] == [*urls(1, 2, 110), *urls(159)]
+    assert portal.queries == ['dentista "Porto Alegre" vaga site:oralsin.gupy.io/jobs']
+
+
+def test_gupy_several_boards(portal):
+    other = "https://outra.gupy.io/"
+    source = {
+        **GUPY,
+        "boards": [BOARD, other],
+        "allowed_domains": ["oralsin.gupy.io", "outra.gupy.io"],
+    }
+    portal.links = {BOARD: urls(1), other: urls(2, board=other)}
+    report = collect(source, [DENTIST])
+    assert len(normalize(report, [source])) == 2 and report["errors"] == []
+    assert [q.rsplit(" ", 1)[1] for q in portal.queries] == [
+        "site:oralsin.gupy.io/jobs",
+        "site:outra.gupy.io/jobs",
+    ]
+    portal.links[other] = RuntimeError("private")
+    report = collect(source, [DENTIST])
+    assert len(report["jobs"]) == 1
+    assert report["errors"] == [{"board": other, "error": "Falha ao mapear o portal"}]
+
+
+def test_collected_job_alerts_exactly_once_end_to_end(portal, tmp_path, monkeypatch):
+    import time
+    from datetime import datetime, timedelta
+
+    import integrations
+    from domain.ingest import ingest, open_urls
+    from integrations.delivery import dispatch
+    from storage import claim, connect
+
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://example.org/webhook")
+    sent = []
+    monkeypatch.setattr(
+        integrations, "notify", lambda job: sent.append(job["deadline"]) or "id"
+    )
+    db = connect(tmp_path / "jobs.sqlite")
+    portal.links[BOARD] = urls(1)
+    start = datetime.fromisoformat("2026-12-20T12:00:00-03:00")
+
+    def cycle(number):
+        report = collect(GUPY, [DENTIST], open_urls(db, "gupy", time.time()))
+        report["collected_at"] = (start + timedelta(hours=number)).isoformat()
+        counts = ingest(
+            db,
+            normalize(report, [GUPY]),
+            [DENTIST],
+            origin="firecrawl",
+            rejected_urls=report["rejected"],
+            collected_at=report["collected_at"],
+        )
+        now = start.timestamp() + 3600 * number + 1
+        while task := claim(db, "worker", now):
+            dispatch(db, task, lambda: now, [DENTIST], GUPY)
+        return counts
+
+    assert cycle(0)["inserted"] == 1
+    assert cycle(1)["unchanged"] == 1
+    assert sent == ["2099-02-12"]
+
+    # The known job left the map and its page is gone, so it needs a check.
+    portal.links[BOARD] = []
+    portal.pages = {urls(1)[0]: RuntimeError("Página HTTP 404")}
+    assert cycle(2)["updated"] == 1
+    reason = "SELECT reason FROM reviews WHERE action IS NULL"
+    assert db.execute(reason).fetchall()[0][0] == "vaga ausente da listagem"
+    # It returns under the same address and must not be announced again.
+    portal.pages = {}
+    assert cycle(3)["updated"] == 1
+    assert db.execute(reason).fetchall() == []
+    assert len(sent) == 1

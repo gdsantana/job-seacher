@@ -29,6 +29,10 @@ def _page(url, wait_for_ms=5000, allowed=None):
     return BeautifulSoup(page["html"], "html.parser")
 
 
+def _text(node):
+    return " ".join(node.get_text(" ").split())
+
+
 def collect(source=None, profiles=None):
     listing = source["listing_url"] if source else LISTING
     allowed = source["allowed_domains"] if source else ["www.trabalhenosistema.com.br"]
@@ -49,7 +53,7 @@ def collect(source=None, profiles=None):
                 _host(url, allowed)
             except DiscoveryError:
                 continue
-            cards[url] = [h.get_text(" ", strip=True) for h in link.select("h3")]
+            cards[url] = [_text(h) for h in link.select("h3")]
     matches = {
         url: fields
         for url, fields in cards.items()
@@ -58,10 +62,15 @@ def collect(source=None, profiles=None):
         and re.search(r"\bSESC\b", fields[2], re.IGNORECASE)
     }
     listed_urls = list(matches)
-    if not cards or any(
-        len(fields) != 3 or not all(fields) for fields in cards.values()
-    ):
+    malformed = [
+        u for u, fields in cards.items() if len(fields) != 3 or not all(fields)
+    ]
+    if len(malformed) == len(cards):
         raise ValueError("Listagem não reconhecida")
+    errors = [
+        {"source_url": url, "error": "Anúncio não reconhecido na listagem"}
+        for url in malformed
+    ]
     if profiles is None:
         if not matches:
             raise ValueError("Nenhum anúncio do Sesc de Porto Alegre identificado")
@@ -87,23 +96,32 @@ def collect(source=None, profiles=None):
                 for k in keywords
             )
         ]
-    jobs = []
+    jobs, failed = [], 0
     for url in selected:
-        jobs.append(
-            _job(
-                url,
-                matches[url],
-                source.get("wait_for_ms", 5000) if source else None,
-                allowed,
+        try:
+            jobs.append(
+                _job(
+                    url,
+                    matches[url],
+                    source.get("wait_for_ms", 5000) if source else None,
+                    allowed,
+                )
             )
-        )
+        except (DiscoveryError, TypeError, ValueError, LookupError, AttributeError):
+            if profiles is None:
+                raise
+            failed += 1
+            errors.append({"source_url": url, "error": "Falha ao coletar a vaga"})
     report = {
         "collected_at": datetime.now(TZ).isoformat(timespec="seconds"),
         "listing_url": listing,
         "cards": len(cards),
-        "listing_complete": not page.select_one(
-            'a[rel="next"], a.next, .pagination a[href]'
-        ),
+        "listing_complete": not malformed
+        and not page.select_one('a[rel="next"], a.next, .pagination a[href]'),
+        "listing_failed": False,
+        "attempted": len(selected),
+        "failed": failed,
+        "errors": errors,
         "sesc_porto_alegre": len(matches),
         "jobs": jobs,
     }
@@ -112,10 +130,18 @@ def collect(source=None, profiles=None):
     return report
 
 
+def _published(value):
+    """Convert the date, leaving an unusable one for normalize to drop."""
+    try:
+        return datetime.strptime(value, "%d/%m/%Y").date().isoformat()
+    except (TypeError, ValueError):
+        return value
+
+
 def _job(url, card, wait_for_ms=None, allowed=None):
     role, city, unit = card
     page = _page(url, wait_for_ms, allowed) if wait_for_ms is not None else _page(url)
-    headings = [(h.name, h.get_text(" ", strip=True)) for h in page.select("h2,h3")]
+    headings = [(h.name, _text(h)) for h in page.select("h2,h3")]
     fields = {
         label.rstrip(":"): PII.sub("[contato removido]", value)
         for (tag, label), (following, value) in itertools.pairwise(headings)
@@ -135,11 +161,7 @@ def _job(url, card, wait_for_ms=None, allowed=None):
         "employer": unit,
         "city": city,
         "area": fields.get("Área"),
-        "published_on": datetime.strptime(fields["Divulgação"], "%d/%m/%Y")
-        .date()
-        .isoformat()
-        if fields.get("Divulgação")
-        else None,
+        "published_on": _published(fields.get("Divulgação")),
         "schedule": fields.get("Horário"),
         "remuneration": fields.get("Remuneração"),
         "pcd_label": ("h2", "Vaga PCD") in headings,

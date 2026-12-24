@@ -5,7 +5,9 @@ sources:
     listing_url: https://oralsin.gupy.io/
     adapter: firecrawl
     structured: true
+    # Para outros empregadores, declare o host exato aqui e o portal em boards.
     allowed_domains: [oralsin.gupy.io]
+    boards: [https://oralsin.gupy.io/]
     interval_minutes: 360
     ocr: auto
   - id: vila_nova

@@ -141,3 +141,17 @@ def test_new_listing_keeps_old_attachments_but_not_old_pages(setup):
         "SELECT d.canonical_url FROM tasks t JOIN documents d ON d.id=CAST(t.key AS INTEGER) WHERE t.state='pending'"
     ).fetchall()
     assert [row[0] for row in pending] == ["https://example.org/b"]
+
+
+def test_next_discovery_reopens_failed_download_but_not_failed_extraction(setup):
+    db, source = setup
+    collector.discover(db, source, 1)
+    db.execute("UPDATE tasks SET state='review',attempts=5")
+    db.execute(
+        "INSERT INTO tasks(stage,key,payload,state,next_run,created_at,updated_at) VALUES('extract','1','{}','review',0,0,0)"
+    )
+    collector.discover(db, source, 100)
+    assert [
+        tuple(row)
+        for row in db.execute("SELECT stage,state,attempts FROM tasks ORDER BY id")
+    ] == [("fetch", "pending", 0), ("fetch", "pending", 0), ("extract", "review", 0)]

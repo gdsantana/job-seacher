@@ -91,3 +91,70 @@ def test_paginated_listing_omits_incomplete_listed_urls(monkeypatch):
     )
     assert report["listing_complete"] is False
     assert "listed_urls" not in report
+
+
+def test_failed_job_and_malformed_card_do_not_discard_the_others(monkeypatch):
+    base = "https://www.trabalhenosistema.com.br/vaga/vagas-disponiveis/1/2/3/"
+    card = '<a href="{}"><h3>Caixa</h3><h3>Porto  Alegre</h3><h3>SESC Centro</h3></a>'
+    listing = [card.format(base + "7"), card.format(base + "8")]
+    detail = "<h2>Cargo</h2><h3>Caixa</h3><h2>Cidade</h2><h3>Porto Alegre</h3><h2>SESC Centro</h2><h3>Porto Alegre</h3><h2>Código</h2><h3>7</h3>"
+    pages = {base + "7": detail, base + "8": "<h2>private</h2>"}
+    monkeypatch.setattr(
+        sesc_poc,
+        "safe_scrape",
+        lambda url, *a, **kw: {
+            "metadata": {"url": url},
+            "html": pages.get(url, "".join(listing)),
+        },
+    )
+    source = {
+        "id": "sesc_rs",
+        "listing_url": sesc_poc.LISTING,
+        "allowed_domains": ["www.trabalhenosistema.com.br"],
+    }
+    profiles = [{"enabled": True, "source_ids": [], "keywords": ["Caixa"]}]
+    from discovery.structured import collect
+
+    report = collect(source, profiles)
+    assert [job["external_id"] for job in report["jobs"]] == ["7"]
+    assert [e["source_url"] for e in report["errors"]] == [base + "8"]
+    assert "private" not in str(report["errors"])
+    # The job is still listed, so its failed detail does not make it missing.
+    assert base + "8" in report["listed_urls"]
+
+    listing.append(f'<a href="{base}9"><h3>Caixa</h3></a>')
+    report = collect(source, profiles)
+    assert len(report["errors"]) == 2
+    assert "listed_urls" not in report
+
+    pages[base + "7"] = pages[base + "8"]
+    with pytest.raises(ValueError, match="Falha ao coletar"):
+        collect(source, profiles)
+
+
+def test_free_text_fields_do_not_discard_the_job(monkeypatch):
+    from discovery.structured import collect
+    from domain.normalize import normalize
+
+    listing = '<a href="/vaga/vagas-disponiveis/1/2/3/7"><h3>Dentista</h3><h3>Porto Alegre</h3><h3>SESC Centro</h3></a>'
+    detail = "<h2>Cargo</h2><h3>Dentista</h3><h2>Cidade</h2><h3>Porto Alegre</h3><h2>SESC Centro</h2><h3>Porto Alegre</h3><h2>Código</h2><h3>7</h3><h2>Divulgação</h2><h3>Imediata</h3><h2>Remuneração:</h2><h3>A combinar</h3>"
+    monkeypatch.setattr(
+        sesc_poc,
+        "safe_scrape",
+        lambda url, *a, **kw: {
+            "metadata": {"url": url},
+            "html": listing if url == sesc_poc.LISTING else detail,
+        },
+    )
+    source = {
+        "id": "sesc_rs",
+        "listing_url": sesc_poc.LISTING,
+        "allowed_domains": ["www.trabalhenosistema.com.br"],
+    }
+    profiles = [{"enabled": True, "source_ids": [], "keywords": ["Dentista"]}]
+    report = collect(source, profiles)
+    (job,) = normalize(report, [source])
+    assert job["salary_brl"] is job["published_on"] is None
+    assert [e["error"] for e in report["errors"]] == [
+        "Campo opcional ignorado por valor inválido: data de publicação"
+    ]

@@ -104,3 +104,70 @@ def test_status_hides_payload(configured, capsys):
     assert cli.main(args + ["status"]) == 0
     output = capsys.readouterr().out
     assert "tasks analyze pending 1" in output and "sensitive" not in output
+
+
+def test_tasks_retry(configured):
+    import storage
+
+    args, _ = configured
+    db = storage.connect(args[1])
+    for stage in ("fetch", "deliver", "analyze"):
+        storage.enqueue(db, stage, "1", {}, 1)
+    db.execute("UPDATE tasks SET state='review'")
+    assert cli.main(args + ["tasks", "retry", "1"]) == 0
+    assert cli.main(args + ["tasks", "retry", "2"]) == 1
+    assert cli.main(args + ["tasks", "retry", "--all"]) == 0
+    assert cli.main(args + ["tasks", "retry", "--all"]) == 0
+    assert [r[0] for r in db.execute("SELECT state FROM tasks ORDER BY id")] == [
+        "pending",
+        "review",
+        "pending",
+    ]
+    with pytest.raises(SystemExit):
+        cli.main(args + ["tasks", "retry"])
+    db.close()
+
+
+def test_health_needs_no_configuration_nor_database(tmp_path, monkeypatch):
+    from storage import HEARTBEATS, beat
+
+    monkeypatch.setattr(cli, "load_config", lambda *_: pytest.fail("config lida"))
+    path = tmp_path / "db.sqlite"
+    assert cli.main(["--db", str(path), "health"]) == 1
+    for name in HEARTBEATS:
+        beat(path, name)
+    assert cli.main(["--db", str(path), "health"]) == 0
+    assert not path.exists()
+
+
+def test_sources_list_shows_the_diagnostic(configured, capsys):
+    import storage
+
+    args, _ = configured
+    db = storage.connect(args[1])
+    db.execute("INSERT INTO sources(id,last_error) VALUES('s','DiscoveryError: Falha')")
+    db.close()
+    assert cli.main(args + ["sources", "list"]) == 0
+    assert "erro DiscoveryError: Falha" in capsys.readouterr().out
+
+
+def test_serve_beats_in_both_loops_and_after_each_request(tmp_path, monkeypatch):
+    import discovery
+    import storage
+    from cli import worker
+
+    beats, during = [], []
+    monkeypatch.setattr(storage, "beat", lambda _, name: beats.append(name))
+    monkeypatch.setattr(discovery, "progress", lambda: None)
+
+    def discover(*_, **__):
+        before = beats.count("scheduler")
+        with discovery._host_slot("example.org"):
+            pass
+        during.append(beats.count("scheduler") - before)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(worker, "_discover", discover)
+    with pytest.raises(RuntimeError, match="stop"):
+        worker.serve(tmp_path / "db", [], [])
+    assert during == [1] and "scheduler" in beats

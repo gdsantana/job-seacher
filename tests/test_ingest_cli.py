@@ -131,3 +131,14 @@ def test_conflict_error_does_not_echo_data(tmp_path, capsys):
     assert cli.main(args) == 1
     err = capsys.readouterr().err
     assert "Conflito" in err and "secret" not in err
+
+
+def test_single_invalid_item_rejects_the_whole_offline_file(tmp_path, capsys):
+    data = report()
+    data["jobs"].append(dict(data["jobs"][0], external_id="abc"))
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    db = tmp_path / "nested" / "db"
+    assert cli.main(["--db", str(db), "ingest", "--file", str(path)]) == 1
+    assert "arquivo 1" in capsys.readouterr().err
+    assert not db.parent.exists()

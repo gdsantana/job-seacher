@@ -64,6 +64,7 @@ def discover(db, source: dict, now: float) -> int:
                 str(row["id"]),
                 {"source_id": source_id, "document_id": row["id"]},
                 now,
+                reopen=True,
             )
         db.execute(
             "UPDATE sources SET checkpoint=?,last_success=?,last_attempt=?,last_error=NULL WHERE id=?",
@@ -114,12 +115,20 @@ def fetch(db, task, source: dict, clock) -> None:
                 {"source_id": source["id"], "version_id": version["id"]},
                 now,
             )
-        elif version["id"] != document["current_version_id"]:
+        elif (
+            version["id"] != document["current_version_id"]
+            # The model was unavailable for every attempt of an earlier cycle.
+            or db.execute(
+                "SELECT 1 FROM tasks WHERE stage='analyze' AND key=? AND state='review' AND last_error='RetryableError'",
+                (str(version["id"]),),
+            ).fetchone()
+        ):
             enqueue(
                 db,
                 "analyze",
                 str(version["id"]),
                 {"source_id": source["id"], "version_id": version["id"]},
                 now,
+                reopen=True,
             )
         complete(db, task, now)

@@ -9,37 +9,17 @@ from pathlib import Path
 import integrations
 from domain.config import active_profiles, profile_version
 from domain.dashboard import list_jobs
-from domain.decision import _norm, decision_for_score
+from domain.decision import decision_for_score, score_profile
 from domain.ingest import matches_profile
 from integrations.delivery import approved_snapshot, schedule
 from storage import transaction
 
 
 def _priority(job, profile):
-    text = _norm(job.get("role", "") + " " + (job.get("specialty") or ""))
-    if any(_norm(t) in text for t in profile.get("excluded_terms", [])):
-        return False
-    if not any(_norm(t) in text for t in profile.get("keywords", [])):
-        return False
-    weights = profile["weights"]
-    score = (
-        weights["priority_role"]
-        if any(_norm(t) in text for t in profile["priority_keywords"])
-        else weights["role"]
+    return (
+        matches_profile(job, profile)
+        and decision_for_score(score_profile(job, profile)[0], profile) == "notify"
     )
-    score += (
-        weights["city"]
-        if _norm(job.get("city") or "")
-        in {_norm(x) for x in profile.get("preferred_cities", [])}
-        else 0
-    )
-    score += (
-        weights["modality"]
-        if _norm(job.get("modality") or "")
-        in {_norm(x) for x in profile.get("accepted_modalities", [])}
-        else 0
-    )
-    return decision_for_score(score, profile) == "notify"
 
 
 def run(db_path, sources, profiles, profile_id, *, queue_discord=False):
@@ -99,11 +79,7 @@ def run(db_path, sources, profiles, profile_id, *, queue_discord=False):
         if len(ids) != len(set(ids)) or any(i not in by_id for i in ids):
             raise ValueError("Resposta do Hermes inválida ou incompleta")
         queued = []
-        if (
-            queue_discord
-            and profile.get("preferred_cities")
-            and profile.get("accepted_modalities")
-        ):
+        if queue_discord and profile.get("preferred_cities"):
             with transaction(db):
                 current = {
                     item["id"]: item for item in list_jobs(db, sources, time.time())
@@ -130,7 +106,7 @@ def run(db_path, sources, profiles, profile_id, *, queue_discord=False):
                     )
                     offline = (
                         job.get("ingest_origin") in ("offline", "firecrawl")
-                        and job.get("decision") == "keep"
+                        and job.get("decision") in ("keep", "notify")
                         and _priority(job, profile)
                     )
                     if not (native or offline):

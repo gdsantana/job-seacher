@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,9 +17,16 @@ from integrations import firecrawl
 CITIES = ["Porto Alegre", "Canoas", "Gravataí", "Viamão"]
 BOARD = "https://oralsin.gupy.io/"
 OUTPUT = Path("data/firecrawl-poa.json")
+MAX_DETAILS = 30
+MAX_KNOWN = MAX_SEARCHED = 10
 
 
-def collect(source=None, profiles=None) -> dict:
+def _gone(exc):
+    """Tell a removed page from any other failure."""
+    return bool(re.fullmatch(r"Página HTTP (?:404|410)", str(exc.__cause__ or exc)))
+
+
+def collect(source=None, profiles=None, known_urls=()) -> dict:
     if profiles is None:
         _, profiles = load_config("config", ADAPTERS)
     profile = next(
@@ -26,7 +34,7 @@ def collect(source=None, profiles=None) -> dict:
     )
     if not profile and profiles is not None and source is None:
         raise ValueError("Perfil odontologia inativo ou ausente")
-    board = source["listing_url"] if source else BOARD
+    boards = (source.get("boards") or [source["listing_url"]]) if source else [BOARD]
     cities = (
         list(
             dict.fromkeys(
@@ -62,49 +70,68 @@ def collect(source=None, profiles=None) -> dict:
         domains = allowed if source else [urlsplit(job).hostname]
         return job if permitted(job) or not source and _host(job, domains) else None
 
-    if not permitted(board):
+    if not all(permitted(board) for board in boards):
         raise ValueError("Domínio não permitido")
     searches, errors, jobs, rejected = [], [], [], []
-    try:
-        mapped = {
-            url
-            for link in safe_map_site(board, allowed)
-            if permitted(link) and link.startswith(board) and (url := job_url(link))
-        }
-    except (RuntimeError, TypeError, ValueError, DiscoveryError) as exc:
-        errors.append({"board": board, "error": str(exc)})
-        mapped = set()
-    # shortcut: sample by numeric ID, use pagination for full coverage.
-    sample = sorted(mapped, key=lambda url: int(url.rsplit("/", 1)[1]), reverse=True)[
-        :5
-    ]
-    candidates = dict.fromkeys(sample, "map")
+    mapped, failed_boards = set(), 0
+    for board in boards:
+        try:
+            mapped.update(
+                url
+                for link in safe_map_site(board, allowed)
+                if permitted(link) and link.startswith(board) and (url := job_url(link))
+            )
+        except (RuntimeError, TypeError, ValueError, DiscoveryError):
+            failed_boards += 1
+            errors.append({"board": board, "error": "Falha ao mapear o portal"})
+    # shortcut: newest numeric IDs first, use pagination for full coverage.
+    newest = sorted(mapped, key=lambda url: int(url.rsplit("/", 1)[1]), reverse=True)
+    known = [url for value in known_urls if (url := eligible(value))][:MAX_KNOWN]
+    sample = [] if source else newest[:5]
+    candidates = dict.fromkeys(known, "known") | dict.fromkeys(sample, "map")
+    limit = len(known) + MAX_SEARCHED
+    sites = [f"site:{urlsplit(b).hostname}/jobs" for b in boards]
     # shortcut: search at most 20 combinations, use pagination for broader coverage.
-    for keyword, city in itertools.islice(
-        ((k, c) for k in (keywords if source else ["dentista"]) for c in cities), 20
+    for keyword, city, site in itertools.islice(
+        itertools.product(
+            keywords if source else ["dentista"],
+            cities,
+            sites if source else ["site:gupy.io/jobs"],
+        ),
+        20,
     ):
-        query = f'{keyword} "{city}" vaga site:gupy.io/jobs'
+        query = f'{keyword} "{city}" vaga {site}'
         try:
             results = firecrawl.search(query, 5)
-        except (RuntimeError, TypeError, ValueError) as exc:
-            errors.append({"query": query, "error": str(exc)})
+        except (RuntimeError, TypeError, ValueError):
+            errors.append({"query": query, "error": "Falha na busca"})
             continue
         urls = [url for result in results if (url := eligible(result))]
         searches.append(
             {"query": query, "results": len(results), "eligible_urls": urls}
         )
         for url in urls:
-            if len(candidates) < 10 or url in candidates:
+            if len(candidates) < limit or url in candidates:
                 candidates[url] = "search"
+    if source:
+        sample = [url for url in newest if url not in candidates]
+        sample = sample[: MAX_DETAILS - len(candidates)]
+        candidates |= dict.fromkeys(sample, "map")
 
+    failed = 0
     for url, origin in candidates.items():
         try:
             data = safe_scrape(url, allowed if source else [urlsplit(url).hostname])
             job = parse_job(url, data, cities, keywords, dental_only=source is None)
         except (RuntimeError, DiscoveryError) as exc:
-            errors.append({"source_url": url, "error": str(exc)})
+            if _gone(exc):
+                rejected.append(url)
+            else:
+                failed += 1
+                errors.append({"source_url": url, "error": "Falha ao coletar a vaga"})
             continue
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, LookupError, AttributeError):
+            failed += 1
             errors.append(
                 {"source_url": url, "error": "Página inválida ou formato incompatível"}
             )
@@ -116,9 +143,12 @@ def collect(source=None, profiles=None) -> dict:
     return {
         "collected_at": datetime.now(TZ).isoformat(timespec="seconds"),
         "cities": cities,
-        "map": {"board": board, "eligible": len(mapped), "sample": sample},
+        "map": {"board": boards[0], "eligible": len(mapped), "sample": sample},
+        "listing_failed": failed_boards == len(boards)
+        or bool(errors and not candidates and not searches),
         "searches": searches,
         "attempted": len(candidates),
+        "failed": failed,
         "rejected": rejected,
         "errors": errors,
         "jobs": jobs,

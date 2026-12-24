@@ -25,6 +25,18 @@ _FIELDS = (
     "role_code",
     "specialty",
 )
+_TEXTS = (
+    "role",
+    "employer",
+    "city",
+    "state",
+    "modality",
+    "contract",
+    "notice_id",
+    "role_code",
+    "specialty",
+)
+_INVALID = (ValueError, TypeError, KeyError, AttributeError, OverflowError)
 
 
 def _date(value):
@@ -41,7 +53,59 @@ def _date(value):
         return parsed.isoformat()
 
 
-def normalize(report: dict, sources: list[dict]) -> list[dict]:
+def _public(value):
+    if _text(value) != value:
+        raise ValueError
+    return value
+
+
+def _hours(value):
+    if type(value) not in (int, float) or not 0 < value <= 168:
+        raise ValueError
+    return value
+
+
+def _salary(value):
+    if (
+        type(value) not in (int, float)
+        or not math.isfinite(value)
+        or not 0 <= value <= 1_000_000_000
+    ):
+        raise ValueError
+    return value
+
+
+def _remuneration(value):
+    """Read a plain amount; ranges and free text do not state a single salary."""
+    if not isinstance(value, str):
+        raise TypeError
+    if not re.fullmatch(
+        r"R\$\s*(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+),[0-9]{2}", value.strip()
+    ):
+        return None
+    amount = value.split("$", 1)[1].strip()
+    return _salary(float(amount.replace(".", "").replace(",", ".")))
+
+
+# Unusable values are dropped instead of losing the opening.
+_OPTIONAL = {
+    "modality": ("modalidade", _public),
+    "contract": ("contrato", _public),
+    "specialty": ("especialidade", _public),
+    "weekly_hours": ("carga horária", _hours),
+    "published_on": ("data de publicação", _date),
+    "salary_brl": ("salário", _salary),
+}
+
+
+def normalize(report: dict, sources: list[dict], *, strict: bool = False) -> list[dict]:
+    """Return the valid openings, appending what was lost to report["errors"].
+
+    An unusable optional field becomes null and is only noted there. Free-text
+    remuneration is expected, so it leaves no note.
+    A report that is not recognized, or without any valid opening among those
+    present, is an error. With strict, a single invalid opening is an error too.
+    """
     try:
         if not isinstance(report, dict) or not isinstance(sources, list):
             raise TypeError
@@ -90,19 +154,25 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
                 raise ValueError
         else:
             stamp = datetime.combine(date.fromisoformat(report["as_of"]), time.min, TZ)
-        output = []
-        for item in items:
+
+        def project(item, notes):
             if not isinstance(item, dict):
                 raise TypeError
             job = {k: item.get(k) for k in _FIELDS}
+            for key in _TEXTS:
+                if isinstance(job[key], str):
+                    job[key] = " ".join(job[key].split())
             for key in ("role", "employer", "city", "state"):
                 if key == "state" and source_id == "sesc_rs" and key not in item:
                     job[key] = "RS"
                 if not _text(job[key]) or _text(job[key]) != job[key]:
                     raise ValueError
-            for key in ("modality", "contract", "notice_id", "role_code", "specialty"):
-                if job[key] is not None and _text(job[key]) != job[key]:
-                    raise ValueError
+            identity = ["notice_id", "role_code"]
+            if source_id == "prefeitura_poa":
+                identity.append("specialty")
+            for key in identity:
+                if job[key] is not None:
+                    _public(job[key])
             job["source_id"] = source_id
             job["source_url"] = url(
                 report["source_url"]
@@ -130,8 +200,7 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
                     raise ValueError
             elif not job["notice_id"] or not job["role_code"]:
                 raise ValueError
-            for key in ("deadline", "published_on"):
-                job[key] = _date(job[key])
+            job["deadline"] = _date(job["deadline"])
             if "registration_start" in item:
                 if not isinstance(item["registration_start"], str):
                     raise ValueError
@@ -143,30 +212,49 @@ def normalize(report: dict, sources: list[dict]) -> list[dict]:
                     raise ValueError
             if job["deadline_conflict"]:
                 job["deadline"] = None
-            salary = job["salary_brl"]
-            if source_id == "sesc_rs" and salary is None and item.get("remuneration"):
-                raw = item["remuneration"]
-                if not isinstance(raw, str) or not re.fullmatch(
-                    r"R\$\s*(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+),[0-9]{2}", raw
-                ):
-                    raise ValueError
-                salary = float(
-                    raw.split("$", 1)[1].strip().replace(".", "").replace(",", ".")
-                )
-            if salary is not None and (
-                type(salary) not in (int, float)
-                or not math.isfinite(salary)
-                or not 0 <= salary <= 1_000_000_000
-            ):
-                raise ValueError
-            job["salary_brl"] = salary
-            if job["weekly_hours"] is not None and (
-                type(job["weekly_hours"]) not in (int, float)
-                or not 0 < job["weekly_hours"] <= 168
-            ):
-                raise ValueError
+            fields = dict(_OPTIONAL)
+            if source_id == "sesc_rs" and job["salary_brl"] is None:
+                job["salary_brl"] = item.get("remuneration")
+                fields["salary_brl"] = ("salário", _remuneration)
+            for key, (label, parse) in fields.items():
+                try:
+                    job[key] = None if job[key] in (None, "") else parse(job[key])
+                except _INVALID:
+                    if strict:
+                        raise
+                    job[key] = None
+                    notes.append(
+                        {
+                            "source_url": job["source_url"],
+                            "error": f"Campo opcional ignorado por valor inválido: {label}",
+                        }
+                    )
             job["collected_at"] = stamp.isoformat()
-            output.append(job)
+            return job
+
+        output, lost = [], []
+        for item in items:
+            notes = []
+            try:
+                output.append(project(item, notes))
+                lost.extend(notes)
+            except _INVALID:
+                if strict:
+                    raise
+                # The rejected value may be private, so only a public URL is kept.
+                link = item.get("source_url") if isinstance(item, dict) else None
+                lost.append(
+                    {
+                        "source_url": _url(link, domains),
+                        "error": "Vaga descartada por dados inválidos",
+                    }
+                )
+        if lost:
+            if not output:
+                raise ValueError
+            if not isinstance(report.get("errors"), list):
+                report["errors"] = []
+            report["errors"].extend(lost)
         return output
-    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+    except _INVALID:
         raise ValueError("Relatório offline inválido") from None

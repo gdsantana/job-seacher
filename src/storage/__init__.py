@@ -5,11 +5,18 @@ claim(db, owner, now, ttl=300) returns a reservation snapshot; complete,
 fail, renew and mark_sending require that snapshot and reject expired leases.
 fail accepts an already sanitized diagnostic and retries with bounded backoff.
 recover_expired returns expired local work to the queue and marks sends uncertain.
+Work that ended in review only runs again through enqueue(reopen=True) or reopen.
 """
 
 import json
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
+
+# Two loops beat independently, so a stuck one cannot hide behind the other.
+HEARTBEATS = ("scheduler", "worker")
+# Longer than any single step between beats: 240 s for the model, 120 s for OCR.
+HEARTBEAT_LIMIT = 600
 
 SCHEMA = """
 CREATE TABLE sources (id TEXT PRIMARY KEY, checkpoint TEXT, last_success REAL, last_attempt REAL, last_error TEXT);
@@ -87,11 +94,82 @@ def transaction(db):
         db.execute("RELEASE storage_transaction" if nested else "COMMIT")
 
 
-def enqueue(db, stage, key, payload, now):
-    """Enqueue once per active stage/key; return its id."""
+def _heartbeat(path, name):
+    path = Path(path)
+    return path.with_name(f"{path.name}.{name}.heartbeat")
+
+
+def beat(path, name):
+    """Record that a loop of the process using this database made progress."""
+    try:
+        _heartbeat(path, name).touch()
+    except OSError:
+        pass  # The missing beat is itself the alarm, collection must go on.
+
+
+def is_alive(path, now):
+    """Tell whether every loop made progress recently, without opening the database."""
+    try:
+        return all(
+            abs(now - _heartbeat(path, name).stat().st_mtime) <= HEARTBEAT_LIMIT
+            for name in HEARTBEATS
+        )
+    except OSError:
+        return False
+
+
+def job_by_identity(db, identity, identify):
+    """Find a job, moving one stored under an older identity formula to this key.
+
+    identify computes the current identity from the stored data. Among duplicates
+    left by the older formula, the one already sent or judged takes the key.
+    """
+    query = "SELECT id,data FROM jobs WHERE identity_key=?"
+    if row := db.execute(query, (identity,)).fetchone():
+        return row
+    with transaction(db):
+        for row in db.execute(
+            """SELECT id,data FROM jobs WHERE CASE WHEN json_valid(data) THEN
+                json_extract(data,'$.notice_id') IS NOT NULL
+                AND json_extract(data,'$.external_id') IS NULL END
+            ORDER BY EXISTS(SELECT 1 FROM deliveries WHERE job_id=jobs.id
+                    AND state IN ('confirmed','sending','uncertain')) DESC,
+                EXISTS(SELECT 1 FROM reviews WHERE job_id=jobs.id
+                    AND action IN ('approve','archive')) DESC, id"""
+        ).fetchall():
+            data = json.loads(row["data"])
+            try:
+                if identify(data) != identity:
+                    continue
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if "identity_key" in data:
+                data["identity_key"] = identity
+            db.execute(
+                "UPDATE jobs SET identity_key=?,data=? WHERE id=?",
+                (identity, json.dumps(data, ensure_ascii=False), row["id"]),
+            )
+            return db.execute(query, (identity,)).fetchone()
+    return None
+
+
+def enqueue(db, stage, key, payload, now, *, reopen=False):
+    """Enqueue once per active stage/key; return its id.
+
+    With reopen, a task waiting for review goes back to the queue with this
+    payload. Deliveries never do: only the operator can repeat an external send.
+    """
     if not isinstance(payload, dict):
         raise TypeError("payload must be a dict")
     with transaction(db):
+        if reopen:
+            db.execute(
+                """UPDATE tasks SET payload=?,updated_at=?,state='pending',
+                attempts=CASE state WHEN 'review' THEN 0 ELSE attempts END,
+                next_run=CASE state WHEN 'review' THEN ? ELSE next_run END
+                WHERE stage=? AND key=? AND stage!='deliver' AND state IN ('pending','review')""",
+                (json.dumps(payload), now, now, stage, key),
+            )
         db.execute(
             "INSERT INTO tasks(stage,key,payload,next_run,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             (stage, key, json.dumps(payload), now, now, now),
@@ -100,6 +178,18 @@ def enqueue(db, stage, key, payload, now):
             "SELECT id FROM tasks WHERE stage=? AND key=? AND state IN ('pending','running','sending','uncertain','review')",
             (stage, key),
         ).fetchone()[0]
+
+
+def reopen(db, now, task_id=None):
+    """Requeue one task, or all, waiting for review; return how many.
+
+    Deliveries, interrupted sends included, are never reopened here.
+    """
+    return db.execute(
+        """UPDATE tasks SET state='pending',attempts=0,next_run=?,updated_at=?
+        WHERE state='review' AND stage!='deliver' AND (? IS NULL OR id=?)""",
+        (now, now, task_id, task_id),
+    ).rowcount
 
 
 def recover_expired(db, now):

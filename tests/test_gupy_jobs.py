@@ -36,17 +36,27 @@ def parse(data):
     )
 
 
-def test_disagreeing_deadlines():
+def test_visible_deadline_wins_over_metadata():
     job = parse(page())
     assert job["role"] == "Dentista Avaliador (a)"
     assert job["city"] == "Porto Alegre" and job["state"] == "RS"
     assert job["employer"] == "Oral Sin"
     assert job["modality"] == "Presencial" and job["contract"] == "Pessoa jurídica"
     assert job["external_id"] == "13029363" and job["published_on"] == "2026-12-15"
-    assert job["deadline_conflict"] and job["deadline"] is None
+    assert job["deadline"] == "2027-02-12" and job["deadline_conflict"] is False
     assert job["evidence"]["page_deadline"] == "2027-02-12"
     assert job["evidence"]["json_ld_valid_through"] == "2027-01-18"
     assert job["registration_open"] is None
+
+
+def test_visible_deadline_survives_invalid_metadata_and_title_is_collapsed():
+    data = page("Dentista  Avaliador | Unidade")
+    data["metadata"]["jsonLd"][0]["validThrough"] = "em breve"
+    job = parse(data)
+    assert job["role"] == "Dentista Avaliador"
+    assert job["deadline"] == "2027-02-12"
+    data["markdown"] = "Sem prazo"
+    assert parse(data)["deadline"] is None
 
 
 def test_closed_and_missing_fields():
@@ -84,3 +94,18 @@ def test_only_public_job_urls():
         "http://test.gupy.io/jobs/1",
     ]:
         assert job_url(url) is None
+
+
+def test_invalid_publication_date_does_not_discard_the_job():
+    from domain.normalize import normalize
+
+    data = page()
+    data["metadata"]["jsonLd"][0]["datePosted"] = "ontem"
+    report = {
+        "collected_at": "2026-12-18T09:59:32-03:00",
+        "map": {"board": "https://oralsin.gupy.io/"},
+        "jobs": [parse(data)],
+    }
+    source = {"id": "gupy", "allowed_domains": ["oralsin.gupy.io"]}
+    (job,) = normalize(report, [source])
+    assert job["published_on"] is None and len(report["errors"]) == 1

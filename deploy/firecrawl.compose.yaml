@@ -2,6 +2,7 @@ name: job-searcher-firecrawl-poc
 services:
   api:
     image: ghcr.io/firecrawl/firecrawl@sha256:ce7a298ec079956a71efc425cc9936428558a4b04c3f6c5a65776d7ca7b80f20
+    restart: unless-stopped
     command: node dist/src/harness.js --start-docker
     ports: ["127.0.0.1:13002:3002"]
     environment:
@@ -30,9 +31,11 @@ services:
       playwright: {condition: service_started}
   redis:
     image: redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
     command: redis-server --bind 0.0.0.0
   rabbitmq:
     image: rabbitmq@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
       interval: 5s
@@ -40,6 +43,7 @@ services:
       retries: 12
   postgres:
     image: ghcr.io/firecrawl/nuq-postgres@sha256:c2e33ff3b8d462800132cb4d9d00ea0069fb046784a85b471293931386b35fc5
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POC_DB_PASSWORD:?defina uma senha temporária}
       POSTGRES_DB: postgres
@@ -50,6 +54,7 @@ services:
       retries: 12
   playwright:
     image: ghcr.io/firecrawl/playwright-service@sha256:937fd57c1f093a2117d40ce0493bee4c9743ecc37f79564653b67425750903d6
+    restart: unless-stopped
     environment:
       PORT: 3000
       MAX_CONCURRENT_PAGES: 1

@@ -8,7 +8,7 @@ import sqlite3
 from datetime import date, datetime, time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from domain.decision import PII, TZ, _deadline, _norm, is_open
+from domain.decision import PII, PUBLICATIONS, TZ, _deadline, _norm, is_open
 from domain.gupy_jobs import PUBLIC_JOB
 
 _PUBLIC_QUERY_IDS = {"id", "jobid", "vaga", "vagaid", "vaga_id", "job_id"}
@@ -16,6 +16,7 @@ _UUID = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
     re.IGNORECASE,
 )
+STALE_INTERVALS = 3
 
 
 def _text(value):
@@ -66,9 +67,78 @@ def _url(value, domains):
         return None
 
 
+def _instant(value):
+    """Convert stored Unix seconds, tolerating absent or corrupted values."""
+    if type(value) not in (int, float):
+        return None
+    try:
+        return datetime.fromtimestamp(value, TZ).isoformat(timespec="seconds")
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _source_status(success, attempt, failed, interval, now):
+    if success is None:
+        return "failing" if failed else "never"
+    if failed and attempt is not None and attempt > success:
+        return "failing"
+    if interval and now - success > STALE_INTERVALS * 60 * interval:
+        return "stale"
+    return "partial" if failed else "ok"
+
+
+def list_sources(db: sqlite3.Connection, sources: list[dict], now: float) -> list[dict]:
+    """Collection health of enabled sources, without the stored diagnostic."""
+    stored = {
+        row["id"]: row
+        for row in db.execute(
+            "SELECT id,last_success,last_attempt,last_error FROM sources"
+        )
+    }
+    output = []
+    for source in sources:
+        if not source.get("enabled"):
+            continue
+        row = stored.get(source["id"])
+        success, attempt = (
+            (value if _instant(value) else None)
+            for value in (
+                (row["last_success"], row["last_attempt"]) if row else (None, None)
+            )
+        )
+        output.append(
+            {
+                "id": source["id"],
+                "name": _text(source.get("name")) or source["id"],
+                "last_success": _instant(success),
+                "last_attempt": _instant(attempt),
+                "status": _source_status(
+                    success,
+                    attempt,
+                    bool(row and row["last_error"]),
+                    source.get("interval_minutes"),
+                    now,
+                ),
+            }
+        )
+    return output
+
+
 def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[dict]:
+    return project_jobs(db, sources, now)[0]
+
+
+def project_jobs(
+    db: sqlite3.Connection, sources: list[dict], now: float
+) -> tuple[list[dict], int]:
+    """Return visible jobs and how many were hidden as invalid or private.
+
+    Jobs left out on purpose (archived, other publication types, sources no
+    longer configured) are not part of the count.
+    """
     configured = {s["id"]: s for s in sources}
     output = []
+    hidden = 0
     query = """SELECT j.id, j.data,
         EXISTS(SELECT 1 FROM reviews r WHERE r.job_id=j.id AND r.action='archive') archived,
         EXISTS(SELECT 1 FROM reviews r WHERE r.job_id=j.id AND r.action='approve') approved,
@@ -81,15 +151,12 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                (SELECT 1 FROM job_versions n WHERE n.job_id=j.id AND n.version_id=d.current_version_id)) outdated
         FROM jobs j"""
     for row in db.execute(query):
+        if row["archived"]:
+            continue
         try:
             job = json.loads(row["data"])
-            source = configured.get(job.get("source_id"))
-            if not source or not all(
-                _text(job.get(k)) for k in ("role", "employer", "city", "state")
-            ):
-                continue
-            url = _url(job.get("source_url"), source.get("allowed_domains", []))
-            if not url or not _text(source.get("name")):
+            source = configured.get(job["source_id"])
+            if not source:
                 continue
             publication = _norm(job.get("publication_type", "")).replace("_", " ")
             if publication not in (
@@ -97,8 +164,7 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 "retificacao",
                 "inscricoes encerradas",
             ):
-                continue
-            if row["archived"]:
+                hidden += publication not in PUBLICATIONS
                 continue
             decision = {"import": "keep", "import_and_notify": "notify"}.get(
                 job.get("decision"), job.get("decision")
@@ -114,9 +180,9 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 start = _deadline(job.get("registration_start"))
             except (ValueError, TypeError):
                 start = None
-            before_start = (
-                start is not None and datetime.fromtimestamp(now, TZ).date() < start
-            )
+            before_start = start is not None and datetime.fromtimestamp(
+                now, TZ
+            ).date() < (start.date() if isinstance(start, datetime) else start)
             expired = (
                 deadline is not None and not is_open(job, now) and not before_start
             )
@@ -127,9 +193,22 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                     or (expired and job.get("reason") == "inscrições encerradas")
                 )
             ):
+                hidden += decision != "archive"
+                continue
+            url = _url(job.get("source_url"), source.get("allowed_domains", []))
+            if (
+                not url
+                or not _text(source.get("name"))
+                or not all(
+                    _text(job.get(k)) for k in ("role", "employer", "city", "state")
+                )
+            ):
+                hidden += 1
                 continue
             outdated = row["outdated"]
             pending = row["pending"]
+            # Only an operator can open a job whose publication has no deadline.
+            undated = bool(not job.get("deadline") and row["approved"])
             if job.get("deadline_conflict") or outdated or pending or before_start:
                 status = "review"
             elif (
@@ -139,7 +218,7 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
             ):
                 status = "closed"
             elif (
-                not deadline
+                not (deadline or undated)
                 or decision == "review"
                 or publication != "abertura"
                 or expired
@@ -172,6 +251,8 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                     if status == "review" and before_start
                     else "Ausente na última coleta. Confira a publicação."
                     if status == "review" and job.get("missing_since")
+                    else "Prazo não informado. Confira a publicação."
+                    if status == "open" and undated
                     else {
                         "open": "Inscrições abertas.",
                         "review": "Confira a publicação.",
@@ -184,14 +265,17 @@ def list_jobs(db: sqlite3.Connection, sources: list[dict], now: float) -> list[d
                 if isinstance(deadline, date) and not isinstance(deadline, datetime)
                 else deadline
             )
+            order = 0
+            if status == "open":
+                order = sort_date.timestamp() if sort_date else math.inf
             output.append(
                 (
                     {"open": 0, "review": 1, "closed": 2}[status],
-                    sort_date.timestamp() if status == "open" else 0,
+                    order,
                     row["id"],
                     result,
                 )
             )
         except (ValueError, TypeError, AttributeError, KeyError):
-            continue
-    return [item[-1] for item in sorted(output, key=lambda item: item[:3])]
+            hidden += 1
+    return [item[-1] for item in sorted(output, key=lambda item: item[:3])], hidden

@@ -1,6 +1,8 @@
 import json
 import sqlite3
+import time
 from contextlib import closing
+from threading import Event, Thread
 from wsgiref.util import setup_testing_defaults
 
 import cli.api
@@ -36,16 +38,61 @@ def test_read_only_projection_and_empty(tmp_path, monkeypatch):
             assert False, "connection should be read-only"
         except sqlite3.OperationalError:
             pass
-        return [{**dict.fromkeys(FIELDS), "id": "1", "secret": "hidden"}]
+        return [{**dict.fromkeys(FIELDS), "id": "1", "secret": "hidden"}], 2
 
-    monkeypatch.setattr("cli.api.list_jobs", jobs)
+    monkeypatch.setattr("cli.api.project_jobs", jobs)
     response = request(application(path, [{"id": "source"}]))
     assert response["status"] == "200 OK"
     assert response["body"]["as_of"].endswith("-03:00")
     assert set(response["body"]["jobs"][0]) == set(FIELDS)
+    assert response["body"]["hidden"] == 2
     assert len(calls) == 1
-    monkeypatch.setattr("cli.api.list_jobs", lambda *args: [])
-    assert request(application(path, []))["body"]["jobs"] == []
+    monkeypatch.setattr("cli.api.project_jobs", lambda *args: ([], 0))
+    body = request(application(path, []))["body"]
+    assert body["jobs"] == body["sources"] == []
+
+
+def test_source_health_does_not_expose_diagnostic(tmp_path):
+    path = tmp_path / "jobs.sqlite"
+    with closing(connect(path)) as db:
+        db.execute(
+            "INSERT INTO sources(id,last_success,last_attempt,last_error) VALUES('s',0,60,'private diagnostic')"
+        )
+    source = {"id": "s", "name": "Fonte", "enabled": True, "interval_minutes": 60}
+    body = request(application(path, [source]))["body"]
+    assert body["sources"] == [
+        {
+            "id": "s",
+            "name": "Fonte",
+            "last_success": "1969-12-31T21:00:00-03:00",
+            "last_attempt": "1969-12-31T21:01:00-03:00",
+            "status": "failing",
+        }
+    ]
+    assert "private" not in json.dumps(body)
+
+
+def test_waits_for_short_collector_commit(tmp_path):
+    path = tmp_path / "jobs.sqlite"
+    with closing(connect(path)):
+        pass
+    locked = Event()
+
+    def commit():
+        with closing(sqlite3.connect(path, isolation_level=None)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            locked.set()
+            time.sleep(0.5)
+            writer.execute("COMMIT")
+
+    writer = Thread(target=commit)
+    writer.start()
+    try:
+        assert locked.wait(5)
+        assert request(application(path, []))["status"] == "200 OK"
+    finally:
+        writer.join()
+    assert cli.api.DB_TIMEOUT < 2
 
 
 def test_unavailable_and_routes(tmp_path):

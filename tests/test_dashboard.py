@@ -1,8 +1,11 @@
 import json
 from datetime import datetime
 
-from domain.dashboard import list_jobs
+import pytest
+
+from domain.dashboard import list_jobs, list_sources, project_jobs
 from domain.decision import TZ
+from integrations.delivery import schedule
 from storage import connect
 
 
@@ -207,3 +210,162 @@ def test_explicit_closure_and_strict_domain(tmp_path):
     jobs = list_jobs(db, sources, datetime(2026, 12, 20, tzinfo=TZ).timestamp())
     assert [(j["id"], j["status"]) for j in jobs] == [("2", "review"), ("1", "closed")]
     assert jobs[1]["salary_brl"] is None
+
+
+NOW = datetime(2026, 12, 19, 12, tzinfo=TZ).timestamp()
+SOURCE = {"id": "s", "name": "Fonte", "allowed_domains": ["example.org"]}
+JOB = {
+    "source_id": "s",
+    "source_url": "https://example.org/job",
+    "role": "Dentista",
+    "employer": "Hospital",
+    "city": "Porto Alegre",
+    "state": "RS",
+    "publication_type": "abertura",
+    "decision": "keep",
+    "deadline": "2026-12-21",
+}
+
+
+def insert(db, job_id, data):
+    db.execute(
+        "INSERT INTO jobs VALUES(?,?,?)",
+        (job_id, str(job_id), data if isinstance(data, str) else json.dumps(data)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("success", "attempt", "error", "status"),
+    [
+        (NOW - 60, NOW - 60, None, "ok"),
+        (NOW - 60, NOW - 90, "2 páginas ignoradas", "partial"),
+        (NOW - 3600, NOW - 60, "Falha", "failing"),
+        (None, NOW - 60, "Falha", "failing"),
+        (NOW - 3 * 3600, NOW - 3 * 3600, None, "ok"),
+        (NOW - 3 * 3600 - 1, NOW - 3 * 3600 - 1, None, "stale"),
+        (NOW - 4 * 3600, NOW - 4 * 3600, "Parcial", "stale"),
+        (None, None, None, "never"),
+        ("corrompido", 1e30, None, "never"),
+    ],
+)
+def test_source_status(tmp_path, success, attempt, error, status):
+    db = connect(tmp_path / "sources.sqlite")
+    db.execute(
+        "INSERT INTO sources(id,last_success,last_attempt,last_error) VALUES('s',?,?,?)",
+        (success, attempt, error),
+    )
+    source = SOURCE | {"enabled": True, "interval_minutes": 60}
+    (result,) = list_sources(db, [source], NOW)
+    assert result["status"] == status
+    assert set(result) == {"id", "name", "last_success", "last_attempt", "status"}
+
+
+def test_only_enabled_configured_sources_are_listed(tmp_path):
+    db = connect(tmp_path / "sources.sqlite")
+    db.execute("INSERT INTO sources(id,last_success) VALUES('removed',1)")
+    enabled = SOURCE | {"enabled": True, "interval_minutes": 60}
+    disabled = SOURCE | {"id": "off", "enabled": False}
+    assert list_sources(db, [enabled, disabled], NOW) == [
+        {
+            "id": "s",
+            "name": "Fonte",
+            "last_success": None,
+            "last_attempt": None,
+            "status": "never",
+        }
+    ]
+
+
+def test_hidden_counts_only_invalid_or_private_rows(tmp_path):
+    db = connect(tmp_path / "hidden.sqlite")
+    rows = [
+        JOB,
+        # Invalid or caught by the privacy filters.
+        "{broken",
+        "[]",
+        JOB | {"role": "Contato pessoa@example.org"},
+        JOB | {"employer": None},
+        JOB | {"source_url": "https://evil.example/job"},
+        JOB | {"publication_type": None},
+        JOB | {"publication_type": "desconhecido"},
+        JOB | {"decision": None},
+        # Left out on purpose.
+        JOB | {"publication_type": "resultado", "city": None},
+        JOB | {"decision": "archive", "city": None},
+        JOB | {"source_id": "removed"},
+        "{broken but archived",
+    ]
+    for i, row in enumerate(rows, 1):
+        insert(db, i, row)
+    db.execute(
+        "INSERT INTO reviews(job_id,reason,action) VALUES(?,'revisão','archive')",
+        (len(rows),),
+    )
+    jobs, hidden = project_jobs(db, [SOURCE], NOW)
+    assert [job["id"] for job in jobs] == ["1"]
+    assert hidden == 8
+    assert list_jobs(db, [SOURCE], NOW) == jobs
+
+
+def test_registration_start_with_time_is_not_hidden(tmp_path):
+    db = connect(tmp_path / "start.sqlite")
+    insert(db, 1, JOB | {"registration_start": "2026-12-20T08:00:00-03:00"})
+    insert(db, 2, JOB | {"registration_start": "2026-12-19T08:00:00-03:00"})
+    jobs, hidden = project_jobs(db, [SOURCE], NOW)
+    assert [(j["id"], j["status"]) for j in jobs] == [("2", "open"), ("1", "review")]
+    assert hidden == 0
+
+
+def test_approved_job_without_deadline_is_open_after_dated_ones(tmp_path):
+    db = connect(tmp_path / "undated.sqlite")
+    undated = JOB | {"deadline": None, "decision": "keep"}
+    for i, job in enumerate(
+        (
+            undated,
+            JOB,
+            undated,  # not approved
+            undated | {"deadline_conflict": True},
+            undated,  # pending review
+            undated,  # outdated version
+            undated | {"registration_open": False},
+            undated | {"deadline": "a definir"},
+            undated | {"decision": "notify"},
+        ),
+        1,
+    ):
+        insert(db, i, job)
+        if i not in (2, 3):
+            db.execute(
+                "INSERT INTO reviews(job_id,reason,action) VALUES(?,'prazo ausente','approve')",
+                (i,),
+            )
+    db.execute("INSERT INTO reviews(job_id,reason) VALUES(5,'nova revisão')")
+    db.execute("INSERT INTO sources(id) VALUES('s')")
+    db.execute(
+        "INSERT INTO documents(id,source_id,canonical_url) VALUES(1,'s','https://example.org/job')"
+    )
+    db.executemany(
+        "INSERT INTO versions(id,document_id,sha256) VALUES(?,1,?)",
+        [(1, "a"), (2, "b")],
+    )
+    db.execute("UPDATE documents SET current_version_id=2")
+    db.execute("INSERT INTO job_versions VALUES(6,1)")
+
+    jobs = list_jobs(db, [SOURCE], NOW)
+    assert [(j["id"], j["status"]) for j in jobs] == [
+        ("2", "open"),
+        ("1", "open"),
+        ("9", "open"),
+        ("3", "review"),
+        ("4", "review"),
+        ("5", "review"),
+        ("6", "review"),
+        ("8", "review"),
+        ("7", "closed"),
+    ]
+    assert jobs[1]["deadline"] is None
+    assert jobs[1]["note"] == "Prazo não informado. Confira a publicação."
+
+    # Shown as open, but never alerted: an alert also requires a valid deadline.
+    assert not schedule(db, 9, NOW)
+    assert db.execute("SELECT count(*) FROM deliveries").fetchone()[0] == 0

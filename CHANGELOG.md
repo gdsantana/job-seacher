@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/gdsantana/job-seacher/compare/v0.2.0...v0.2.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* gera alertas das fontes estruturadas e recupera vagas retidas ([#3](https://github.com/gdsantana/job-seacher/issues/3)) ([3100c53](https://github.com/gdsantana/job-seacher/commit/3100c533bab5e0d5aa3d41a386ed3c5ba0da2859))
+
 ## [0.2.0](https://github.com/gdsantana/job-seacher/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 

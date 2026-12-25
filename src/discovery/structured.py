@@ -3,7 +3,11 @@
 from discovery import DiscoveryError
 
 
-def collect(source: dict, profiles: list[dict]) -> dict:
+def collect(source: dict, profiles: list[dict], known_urls=()) -> dict:
+    """Return a report whose `errors` lists the items lost in a partial success.
+
+    known_urls are stored openings to revisit first, used only by Gupy.
+    """
     if source["id"] == "prefeitura_poa":
         from discovery.poa import collect as collect_poa
 
@@ -30,14 +34,14 @@ def collect(source: dict, profiles: list[dict]) -> dict:
         if source["id"] == "gupy":
             from cli.firecrawl_poc import collect as collect_gupy
 
-            report = collect_gupy(source, profiles)
-            if report["errors"]:
-                raise ValueError
+            report = collect_gupy(source, profiles, known_urls)
         elif source["id"] == "sesc_rs":
             from cli.sesc_poc import collect as collect_sesc
 
             report = collect_sesc(source, profiles)
         else:
+            raise ValueError
+        if report["listing_failed"] or 0 < report["attempted"] == report["failed"]:
             raise ValueError
         return report
     except (

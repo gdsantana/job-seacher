@@ -67,8 +67,9 @@ def test_collect_local_json(monkeypatch, tmp_path):
     report = json.loads(output.read_text())
     assert calls == [*sample, "https://other.gupy.io/jobs/2"]
     assert report["map"]["eligible"] == 6
-    assert report["attempted"] == 6 and len(report["rejected"]) == 4
-    assert len(report["errors"]) == len(report["jobs"]) == 1
+    assert report["attempted"] == 6 and len(report["rejected"]) == 5
+    assert sample[1] in report["rejected"]
+    assert not report["errors"] and len(report["jobs"]) == 1
     assert report["jobs"][0]["origin"] == "search"
     assert report["jobs"][0]["deadline"] == "2027-03-20"
 

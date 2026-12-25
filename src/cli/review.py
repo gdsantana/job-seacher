@@ -155,9 +155,12 @@ def resolve(db, review_id, action, author, reason, now):
                 or job.get("manual_eligible") is not True
                 or not job.get("identity_key")
                 or job["identity_key"] != row["identity_key"]
-                or job.get("publication_type") != "abertura"
-                or not job.get("deadline")
-                or not is_open(job, now)
+                or job.get("publication_type") not in ("abertura", "retificacao", None)
+                or job.get("registration_open") is False
+                # Without a deadline, the operator vouches for the registration.
+                or not is_open(
+                    {**job, "deadline": job.get("deadline") or "9999-12-31"}, now
+                )
             ):
                 raise ValueError("Vaga não pode ser aprovada")
             if db.execute(
@@ -166,11 +169,12 @@ def resolve(db, review_id, action, author, reason, now):
             ).fetchone():
                 raise ValueError("Vaga possui outras revisões abertas")
             if db.execute(
-                "SELECT 1 FROM deliveries WHERE channel='discord' AND job_id=? AND state IN ('review','uncertain','sending')",
+                "SELECT 1 FROM deliveries WHERE channel='discord' AND job_id=? AND state IN ('uncertain','sending')",
                 (row["job_id"],),
             ).fetchone():
                 raise ValueError("Vaga possui entrega pendente de reconciliação")
-            job["decision"] = "keep"
+            # Approval never notifies: "keep" is not eligible for a delivery.
+            job.update(decision="keep", publication_type="abertura")
         else:
             job["decision"] = "archive"
         db.execute(

@@ -21,6 +21,9 @@ class LayoutError(DiscoveryError):
     pass
 
 
+# Called after each request, so that long collections can report progress.
+progress = lambda: None
+
 _locks = {}
 _locks_guard = threading.Lock()
 _last_request = {}
@@ -38,6 +41,7 @@ def _host_slot(host):
             yield
         finally:
             _last_request[host] = time.monotonic()
+            progress()
 
 
 def _host(url, allowed):
@@ -85,7 +89,7 @@ def safe_scrape(url, allowed, *, listing=False, wait_for_ms=0):
                 preserve_pdf=not listing,
             )
         except (RuntimeError, TypeError, ValueError) as exc:
-            raise DiscoveryError("Falha ao coletar via Firecrawl") from exc
+            raise DiscoveryError(f"Falha ao coletar via Firecrawl: {exc}") from exc
     final = data.get("metadata", {}).get("url")
     _target(final, allowed)
     return data

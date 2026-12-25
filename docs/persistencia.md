@@ -12,7 +12,7 @@ uv run job-searcher --db data/jobs.sqlite init-db
 
 ## Ingestão offline implementada
 
-A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitura pela identidade de negócio. Repetir o mesmo conteúdo e instante não duplica registros. Dados mais antigos são ignorados e conteúdo diferente no mesmo instante é rejeitado. Mudanças posteriores preservam no histórico somente os campos normalizados anteriores. Registros aprovados ou arquivados manualmente, assim como os originados em outro fluxo, não são sobrescritos. A reconciliação de entrega continua permitida. Veja o [procedimento](dashboard.md#importar-relatórios-locais).
+A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitura pela identidade de negócio. Repetir o mesmo conteúdo e instante não duplica registros. Dados mais antigos são ignorados e conteúdo diferente no mesmo instante é rejeitado. Mudanças posteriores preservam no histórico somente os campos normalizados anteriores. Registros arquivados manualmente e os originados em outro fluxo não são sobrescritos. Registros aprovados recebem dados novos sem desfazer a aprovação, salvo mudança ou perda do prazo aprovado, que abre nova revisão. A reconciliação de entrega continua permitida. Veja o [procedimento](dashboard.md#importar-relatórios-locais).
 
 ## Quatro perguntas diferentes
 
@@ -23,7 +23,7 @@ A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitur
 | É a mesma vaga? | Instituição, edital, código do cargo, especialidade, município/UF, histórico de prazos e evidências | Identidade de negócio independente da URL e do perfil. Uma versão pode originar muitas vagas. |
 | Já publiquei este evento? | Vaga, canal, evento, estado, tentativas, referência remota e motivo | Único por `(vaga, canal, evento)`. Para a abertura, registrar no máximo um alerta confirmado no Discord. |
 
-**Identidade proposta.** Combinar instituição normalizada, número e ano do edital, código de cargo e município/UF. Distinguir especialidades se o código for compartilhado. Sem código, usar cargo e especialidade quando inequívocos. Na falta de identidade confiável, inclusive para clínicas sem número de edital, manter candidato em revisão. Não fundir vagas apenas por título ou URL. Guardar o vínculo decidido pelo operador.
+**Identidade proposta.** Combinar instituição normalizada, número e ano do edital, código de cargo e município/UF. Distinguir especialidades se o código for compartilhado. Sem código, usar cargo e especialidade quando inequívocos. Na falta de identidade confiável, inclusive para clínicas sem número de edital, manter candidato em revisão. O nome da prefeitura e o número do edital são normalizados, de modo que “Edital nº 042/2026” e “42/2026” identificam o mesmo edital. Uma vaga gravada com a identidade antiga é localizada e atualizada, sem duplicar. Não fundir vagas apenas por título ou URL. Guardar o vínculo decidido pelo operador.
 
 **Retificação.** Anexar a versão e as evidências à vaga anterior, preservar os valores substituídos e suspender entregas afetadas. Se houver mudança de prazo, abrir revisão local e evitar um segundo aviso de abertura.
 
@@ -40,7 +40,7 @@ A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitur
 
 1. Consultar via Firecrawl e comparar o SHA-256 por documento. Reconsultar os anexos conhecidos mesmo se a listagem estiver igual. As colunas antigas de ETag e Last-Modified permanecem por compatibilidade e ficam nulas após uma nova leitura. O primeiro Markdown pode criar uma nova versão de uma página antes armazenada como HTML.
 2. Persistir em transação curta o resultado de uma etapa com a tarefa seguinte ou a intenção de entrega. Impedir tarefas ativas duplicadas para a mesma etapa e entrada. Uma tarefa guarda etapa, alvo, estado, tentativas, próxima execução, titular e vencimento da reserva e último erro sanitizado.
-3. Reservar uma tarefa elegível de forma atômica. Fazer HTTP, OCR e análise fora da transação. Renovar a reserva de trabalho longo e só aceitar conclusão do titular vigente. Reservas vencidas de processamento local podem voltar à fila.
+3. Reservar uma tarefa elegível de forma atômica. Fazer HTTP, OCR e análise fora da transação. Renovar a reserva de trabalho longo e só aceitar conclusão do titular vigente. Reservas vencidas de processamento local podem voltar à fila. Uma busca que esgotou as tentativas é reaberta na próxima descoberta da fonte, e `profiles reprocess` reabre análises. Para as demais etapas, inclusive extração, usar `job-searcher tasks retry ID` ou `--all`. Entregas nunca são reabertas por esses caminhos.
 4. Antes do envio externo, persistir `sending`. Ao confirmar a mensagem no Discord, gravar o ID remoto e completar a tarefa na mesma transação. Se a reserva vencer durante o envio, tratar como incerta. Não repetir um POST apenas porque o processo reiniciou. A reconciliação de entrega não bloqueia a reingestão da vaga.
 
 | Resultado observado | Próxima ação |
@@ -51,4 +51,4 @@ A importação local identifica Gupy e Sesc por fonte e ID externo e a Prefeitur
 | Múltiplos resultados ou destino sem consulta confiável | Manter pendente para conferência humana. Não inferir sucesso nem ausência. |
 | Discord recusou o envio de forma comprovada | Corrigir ou reagendar só a notificação. Preservar a oportunidade local. |
 
-A restrição local de unicidade evita duas intenções para o mesmo evento. A entrega remota depende da confirmação ou reconciliação. Uma restauração de backup também exige reconciliar o intervalo posterior à cópia antes de retomar os envios. A API é somente leitura e compatível com o schema atual. Prepare migrações com `uv run job-searcher --db CAMINHO init-db` antes de iniciá-la.
+A restrição local de unicidade evita duas intenções para o mesmo evento. `deliveries reconcile` também aceita uma entrega pendente com `--reference`, para alertas já enviados que reaparecem após uma restauração. A entrega remota depende da confirmação ou reconciliação. Uma restauração de backup também exige reconciliar o intervalo posterior à cópia antes de retomar os envios. A API é somente leitura e compatível com o schema atual. Prepare migrações com `uv run job-searcher --db CAMINHO init-db` antes de iniciá-la.

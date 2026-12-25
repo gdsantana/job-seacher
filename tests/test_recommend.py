@@ -260,7 +260,7 @@ def test_real_client_payload_and_untrusted_response(ranking, monkeypatch):
         monkeypatch.setenv(name, "test")
     captured = []
 
-    def post(_url, payload, _headers, *, write):
+    def post(_url, payload, _headers, *, write, **_):
         assert not write
         captured.append(payload)
         return {
@@ -320,9 +320,12 @@ def test_enqueued_ids_and_missing_profiles(ranking, monkeypatch, capsys):
 def test_incomplete_profile_and_no_candidates_report_empty_queue(ranking, capsys):
     path, db, sources, profiles, job = ranking
     profiles[0]["accepted_modalities"] = []
-    profiles[0].pop("preferred_cities")
+    cities = profiles[0].pop("preferred_cities")
     run(path, sources, profiles, "p", queue_discord=True)
     assert json.loads(capsys.readouterr().out)["enfileiradas"] == []
+    profiles[0]["preferred_cities"] = cities
+    run(path, sources, profiles, "p", queue_discord=True)
+    assert json.loads(capsys.readouterr().out)["enfileiradas"] == ["1"]
     job["registration_open"] = False
     db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
     run(path, sources, profiles, "p", queue_discord=True)

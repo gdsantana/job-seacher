@@ -74,10 +74,11 @@ def parse_job(
     title = job.get("title")
     if not isinstance(title, str) or PII.search(title):
         raise ValueError("Título inválido")
+    title = " ".join(title.split())
     role = re.split(r"\s*[|–—]\s*|\s+-\s+", title, maxsplit=1)[0].strip()
     normalized = _norm(role)
     if dental_only and not re.match(
-        r"^(?:cirurgiao[- ]+)?(?:dentista|odontologo|odontopediatra)\b", normalized
+        r"^(?:cirurgiao?[- ]+)?(?:dentista|odontolog[oa]|odontopediatra)\b", normalized
     ):
         return None
     if not any(re.search(rf"\b{re.escape(_norm(k))}\b", normalized) for k in keywords):
@@ -104,8 +105,10 @@ def parse_job(
     visible = _deadline(markdown)
     structured = job.get("validThrough")
     if structured:
-        structured = date.fromisoformat(str(structured)[:10]).isoformat()
-    conflict = bool(visible and structured and visible != structured)
+        try:
+            structured = date.fromisoformat(str(structured)[:10]).isoformat()
+        except ValueError:
+            structured = None
     closed = re.search(
         r"(?im)^(?:inscrições encerradas|vaga encerrada|applications closed)\b",
         markdown,
@@ -119,11 +122,11 @@ def parse_job(
         else None,
         "modality": field("Modelo de trabalho"),
         "contract": field("Tipo de vaga"),
-        "published_on": date.fromisoformat(str(job["datePosted"])[:10]).isoformat()
-        if job.get("datePosted")
-        else None,
-        "deadline": None if conflict else visible or structured,
-        "deadline_conflict": conflict,
+        # Validated by normalize, which drops an unusable date and keeps the job.
+        "published_on": str(job["datePosted"])[:10] if job.get("datePosted") else None,
+        # The portal metadata often differs from the deadline shown to candidates.
+        "deadline": visible or structured,
+        "deadline_conflict": False,
         "registration_open": False if closed else None,
         "source_url": url,
         "external_id": url.rsplit("/", 1)[1],

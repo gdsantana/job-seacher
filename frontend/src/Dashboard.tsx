@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Callout, Select, TextField } from '@radix-ui/themes'
 import {
   ArrowLeftIcon,
@@ -6,12 +6,14 @@ import {
   CalendarIcon,
   ChevronRightIcon,
   ClockIcon,
+  ExclamationTriangleIcon,
   InfoCircledIcon,
   MagnifyingGlassIcon,
   MixerHorizontalIcon,
   SewingPinIcon,
 } from '@radix-ui/react-icons'
 import { deadlineLabel, matches, publicLink, statuses, type Filter, type Job } from './jobs'
+import { dateTime, emptyMessage, hiddenNote, lastCollection, sourceNotices, type Source } from './sources'
 
 const labels = { open: 'Aberta', review: 'A conferir', closed: 'Encerrada' }
 const colors = { open: 'green', review: 'amber', closed: 'gray' } as const
@@ -71,7 +73,7 @@ function Details({ job }: { job: Job }) {
   )
 }
 
-export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs: Job[]; asOf?: string; demo: boolean; loading: boolean; error: string; refresh: () => void }) {
+export function Dashboard({ jobs, asOf, hidden, sources, demo, loading, error, refresh }: { jobs: Job[]; asOf?: string; hidden: number; sources?: Source[]; demo: boolean; loading: boolean; error: string; refresh: () => void }) {
   const [query, setQuery] = useState('')
   const [source, setSource] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -82,8 +84,17 @@ export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs:
     results.filter((job) => status === 'all' || job.status === status)
   const visible = forStatus(filter)
   const selectedVisible = visible.find((job) => job.id === selected)
-  const current = selectedVisible ?? visible[0]
+  // Keep the job on screen when a refresh puts another one ahead of it.
+  const shown = useRef('')
+  const current = selectedVisible ?? visible.find((job) => job.id === shown.current) ?? visible[0]
+  const empty = emptyMessage(sources, hidden)
+  // With no source and no job, the empty list already says so.
+  const notices = jobs.length || sources?.length ? sourceNotices(sources) : []
   const readingVisible = reading && !!selectedVisible
+
+  useEffect(() => {
+    shown.current = current?.id ?? ''
+  }, [current?.id])
 
   useEffect(() => {
     if (reading && !selectedVisible) {
@@ -111,7 +122,7 @@ export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs:
             Job Searcher
           </div>
           <span className="sample">
-            <CalendarIcon /> {demo ? 'Amostra de 18/12/2026' : asOf ? `Consulta: ${new Date(asOf).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}` : 'Consulta de vagas'}
+            <CalendarIcon /> {demo ? 'Amostra de 18/12/2026' : asOf ? `Consulta: ${dateTime(asOf)}` : 'Consulta de vagas'}
           </span>
         </div>
       </header>
@@ -119,12 +130,15 @@ export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs:
         <div className="refresh" aria-live="polite">
           {!demo && !error && <Button variant="soft" onClick={refresh} disabled={loading}>Atualizar</Button>}
           {loading && <span role="status">Carregando vagas…</span>}
-          {error && <span role="alert">{error} <Button variant="soft" onClick={refresh}>Tentar novamente</Button></span>}
+          {error && <span role="alert">{error}{asOf && ' A lista é da última consulta bem-sucedida.'} <Button variant="soft" onClick={refresh}>Tentar novamente</Button></span>}
         </div>
         {asOf && (
           <>
             <div className="intro">
-              <h1 id="opportunities" tabIndex={-1}>Oportunidades</h1>
+              <div>
+                <h1 id="opportunities" tabIndex={-1}>Oportunidades</h1>
+                {sources && <p className="collected">{lastCollection(sources)}</p>}
+              </div>
               <div className="filters">
                 <TextField.Root
                   size="3"
@@ -156,6 +170,16 @@ export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs:
                   </Select.Content>
                 </Select.Root>
               </div>
+            </div>
+            <div className="notices" aria-live="polite">
+              {notices.length > 0 && (
+                <Callout.Root size="1" color="amber" highContrast>
+                  <Callout.Icon>
+                    <ExclamationTriangleIcon />
+                  </Callout.Icon>
+                  {notices.map((notice) => <Callout.Text key={notice}>{notice}</Callout.Text>)}
+                </Callout.Root>
+              )}
             </div>
             <div className="statuses" role="group" aria-label="Situação da vaga">
               {(Object.keys(statuses) as Filter[]).map((key) => (
@@ -209,8 +233,8 @@ export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs:
             ) : (
               <section className="empty" role="status">
                 <ClockIcon width="26" height="26" />
-                <h2>{jobs.length ? 'Nenhuma vaga encontrada' : 'Acervo vazio'}</h2>
-                <p>{jobs.length ? 'Experimente outra situação, fonte ou busca.' : 'Não há vagas no acervo.'}</p>
+                <h2>{jobs.length ? 'Nenhuma vaga encontrada' : empty.title}</h2>
+                <p>{jobs.length ? 'Experimente outra situação, fonte ou busca.' : empty.text}</p>
                 {jobs.length > 0 && (
                 <Button
                   variant="soft"
@@ -225,6 +249,7 @@ export function Dashboard({ jobs, asOf, demo, loading, error, refresh }: { jobs:
                 )}
               </section>
             )}
+            {hidden > 0 && <p className="hidden-note">{hiddenNote(hidden)}</p>}
           </>
         )}
       </main>

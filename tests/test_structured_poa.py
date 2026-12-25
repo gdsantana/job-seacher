@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from discovery import poa
+from discovery import DiscoveryError, LayoutError, poa
 from domain.dashboard import list_jobs
 from domain.decision import TZ
 from domain.ingest import ingest
@@ -15,7 +15,18 @@ SOURCE = {
     "schedule_url": "https://example.org/cronograma.pdf",
     "allowed_domains": ["example.org"],
 }
-PROFILE = {"enabled": True, "source_ids": [], "keywords": ["Dentista"]}
+PROFILE = {
+    "id": "odonto",
+    "enabled": True,
+    "source_ids": [],
+    "keywords": ["Dentista"],
+    "preferred_cities": ["Porto Alegre"],
+    "accepted_modalities": [],
+    "weights": {"priority_role": 50, "role": 35, "city": 30, "modality": 20},
+    "review_threshold": 40,
+    "keep_threshold": 60,
+    "notify_threshold": 85,
+}
 NOTICE = [
     {
         "page": 1,
@@ -154,5 +165,23 @@ def test_mismatched_process_fails(monkeypatch):
             ]
         ),
     )
-    with pytest.raises(ValueError, match="Falha ao coletar"):
+    with pytest.raises(LayoutError, match="não reconhecido"):
         poa.collect(SOURCE, [PROFILE])
+
+
+@pytest.mark.parametrize("failure", ["erro", "página HTML"])
+def test_fetch_failure_is_not_reported_as_layout(monkeypatch, failure):
+    class Adapter:
+        def __init__(self, source):
+            pass
+
+        def fetch(self, reference):
+            if failure == "erro":
+                raise DiscoveryError("Falha ao coletar via Firecrawl")
+            return {"content": b"", "content_type": "text/markdown"}
+
+    monkeypatch.setattr(poa, "FirecrawlAdapter", Adapter)
+    with pytest.raises(DiscoveryError) as caught:
+        poa.collect(SOURCE, [PROFILE])
+    assert not isinstance(caught.value, LayoutError)
+    assert "Layout" not in str(caught.value)

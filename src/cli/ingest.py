@@ -21,7 +21,7 @@ def run(args, sources, profiles):
             )
             return 1
         try:
-            items.extend(normalize(json.loads(content), sources))
+            items.extend(normalize(json.loads(content), sources, strict=True))
         except ValueError:
             print(
                 f"JSON inválido ou formato não reconhecido no arquivo {position} do lote.",

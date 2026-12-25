@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from decimal import Decimal
 
-from discovery import FirecrawlAdapter
+from discovery import DiscoveryError, FirecrawlAdapter, LayoutError
 from domain.config import active_profiles
 from domain.decision import TZ, _norm, is_open
 from extraction import extract
@@ -48,7 +48,7 @@ def collect(source, profiles):
         for url in (source["notice_url"], source["schedule_url"]):
             result = adapter.fetch({"url": url})
             if result["content_type"] != "application/pdf":
-                raise ValueError
+                raise DiscoveryError("O endereço do edital não devolveu um PDF")
             pages = extract(result["content"], result["content_type"])
             documents.append(
                 {
@@ -135,5 +135,12 @@ def collect(source, profiles):
             )
             report["opportunities"].append(job)
         return report
-    except (ValueError, KeyError, TypeError, IndexError, RuntimeError, ArithmeticError):
-        raise ValueError("Falha ao coletar edital e cronograma da Prefeitura") from None
+    except (ValueError, KeyError, TypeError, IndexError, ArithmeticError):
+        # Fetch failures leave as DiscoveryError, so what remains is the document.
+        raise LayoutError(
+            "Layout do edital ou do cronograma da Prefeitura não reconhecido"
+        ) from None
+    except RuntimeError:
+        raise DiscoveryError(
+            "Falha ao obter edital e cronograma da Prefeitura"
+        ) from None

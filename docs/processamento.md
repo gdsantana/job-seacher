@@ -6,21 +6,22 @@
 
 1. Pedir ao Firecrawl o Markdown da página ou os bytes do PDF e preservar a URL de origem. Abrir anexos de editais genéricos mesmo sem menção à profissão no título.
 2. Em PDF, usar PyMuPDF página a página. Avaliar a parte que contém os dados. Um cabeçalho legível pode esconder uma tabela digitalizada. Usar Tesseract em português na região ou página necessária e nas imagens avulsas.
-3. Salvar o texto original útil, método e página a partir de 1. Para páginas web, registrar o Markdown com método `firecrawl` e página lógica 0. A leitura de HTML bruto continua disponível para versões antigas já enfileiradas. Preservar a ligação ao documento e à versão. Limitar bytes, páginas, tempo e memória. Leitura incompleta ou ilegível segue para revisão com o motivo.
+3. Salvar o texto original útil, método e página a partir de 1. Para páginas web, registrar o Markdown com método `firecrawl` e página lógica 0. A leitura de HTML bruto continua disponível para versões antigas já enfileiradas. Preservar a ligação ao documento e à versão. Limitar bytes, páginas, tempo e memória. Em página com texto, uma imagem ilegível não descarta o documento: a página recebe o método `ocr_partial`. Imagens sem palavras, como brasões, são ignoradas. Uma página só de imagem ilegível fica sem texto, com `ocr_unreadable`. Se um documento com leitura parcial não tiver indícios do perfil, abrir revisão. Tesseract ausente, falha do processo ou limite de tempo ainda rejeitam o documento inteiro.
 4. Gerar uma representação de busca sem variação de caixa, acento ou hífen. Preservar o original para evidência. Aplicar os termos dos perfis ativos e procurar contexto como concurso, contratação, credenciamento e processo seletivo. Sem indício em leitura confiável, arquivar com motivo e manter texto para novos perfis.
 
 ## 2. Separar os cargos e validar a abertura
 
-Agrupar trecho do cargo, cabeçalho da tabela, instituição, município, remuneração e cronograma, mesmo em páginas diferentes. Enviar ao [Hermes](integracoes.md) apenas os trechos relevantes e critérios de busca. Solicitar um item por cargo, especialidade e local. Aplicar exclusões a cada item do perfil, preservando os demais cargos do edital.
+Agrupar trecho do cargo, cabeçalho da tabela, instituição, município, remuneração e cronograma, mesmo em páginas diferentes. Enviar ao [Hermes](integracoes.md) apenas os trechos relevantes e critérios de busca, com até 40.000 caracteres por documento. Páginas longas são recortadas em volta dos termos. Números de CPF são mascarados, e somente listas de candidatos são descartadas. Solicitar um item por cargo, especialidade e local. Aplicar exclusões a cada item do perfil, preservando os demais cargos do edital.
 
-O coletor confere os tipos e procura cada trecho na página indicada. Ausência de salário ou jornada resulta em `null`. Exigir evidências para os fatos usados na decisão. Avaliar as condições abaixo antes de pontuar.
+O coletor confere os tipos e procura cada trecho na página indicada. Ausência de salário, jornada ou modalidade resulta em `null` e não descarta a vaga. Aceitar datas por extenso, como “15 de janeiro de 2027”. Exigir evidências para os fatos usados na decisão. Avaliar as condições abaixo antes de pontuar.
 
 | Situação | Destino |
 |---|---|
 | Resultado, convocação, homologação ou inscrição comprovadamente encerrada | Arquivar com motivo, sem alerta |
+| Inscrição futura | Revisar e reavaliar automaticamente na data de início, sem nova chamada ao Hermes |
 | Retificação | Vincular à vaga anterior, guardar o novo texto e revisar alterações. Se o vínculo for incerto, revisar antes de qualquer envio. |
 | Cargo sem relação com o perfil ou exclusão aplicável ao cargo | Arquivar a correspondência daquele perfil |
-| Evidências conflitantes, localização ausente, prazo ambíguo, abertura futura, OCR ruim ou identidade duvidosa | Revisar antes de aprovar |
+| Evidências conflitantes, localização ausente, prazo ambíguo, OCR ruim ou identidade duvidosa | Revisar antes de aprovar |
 | Perfil incompleto e oportunidade plausível | Revisar, mesmo com nota potencialmente alta |
 | Abertura com inscrição vigente e dados comprovados | Pontuar por perfil |
 
@@ -28,12 +29,13 @@ Comparar datas em `America/Sao_Paulo`. Proposta para prazo com dia explícito e 
 
 ## 3. Pontuar e consolidar
 
-Usar o maior peso de cargo aplicável, somar região preferida e modalidade aceita quando comprovadas. Guardar os componentes e a justificativa. Os números são valores iniciais configuráveis.
+Usar o maior peso de cargo aplicável, somar região preferida e modalidade aceita. Modalidade não informada, ou perfil sem restrição de modalidade, mantém os pontos, e o alerta indica “não informada”. As exclusões do perfil consideram apenas cargo e especialidade. Guardar os componentes e a justificativa. Os números são valores iniciais configuráveis.
 
 | Cargo | Região | Modalidade | Total | Decisão |
 |---|---|---|---|---|
 | Prioritário, 50 | 30 | 20 | 100 | Guardar e avisar no Discord (85–100) |
-| Geral, 35 | 30 | 0 | 65 | Guardar sem aviso (60–84) |
+| Geral, 35 | 30 | 20 | 85 | Guardar e avisar no Discord (85–100) |
+| Geral, 35, modalidade fora da lista aceita | 30 | 0 | 65 | Guardar sem aviso (60–84) |
 | Prioritário, 50 | 0 | 0 | 50 | Revisar (40–59) |
 | Geral, 35 | 0 | 0 | 35 | Arquivar (0–39) |
 

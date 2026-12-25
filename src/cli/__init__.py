@@ -14,7 +14,7 @@ from urllib3.exceptions import HTTPError
 from discovery import ADAPTERS, DiscoveryError
 from domain.config import load_config
 from integrations import RetryableError
-from storage import connect
+from storage import connect, is_alive, reopen
 
 
 def parser():
@@ -50,6 +50,14 @@ def parser():
     choice = reconcile.add_mutually_exclusive_group(required=True)
     choice.add_argument("--reference")
     choice.add_argument("--absent", action="store_true")
+    tasks = commands.add_parser("tasks").add_subparsers(dest="action", required=True)
+    retry = tasks.add_parser(
+        "retry", help="Devolve à fila tarefas em revisão, exceto entregas"
+    )
+    choice = retry.add_mutually_exclusive_group(required=True)
+    choice.add_argument("id", type=int, nargs="?")
+    choice.add_argument("--all", action="store_true")
+    commands.add_parser("health", help="Verifica se o coletor progrediu recentemente")
     commands.add_parser("serve")
     api = commands.add_parser("api")
     api.add_argument("--port", type=int, default=8000)
@@ -88,6 +96,13 @@ def main(argv=None):
             with closing(connect(args.db)):
                 pass
             return 0
+        if args.command == "health":
+            # Reads only file times: no configuration, database or migration.
+            if is_alive(args.db, time.time()):
+                print("Coletor ativo.")
+                return 0
+            print("Coletor sem progresso recente.", file=sys.stderr)
+            return 1
         sources, profiles = load_config(args.config, ADAPTERS)
         if args.command == "recommend":
             from cli.recommend import run
@@ -181,7 +196,7 @@ def main(argv=None):
                         "sucesso UTC",
                         row[0] if row else "-",
                         "erro",
-                        "registrado" if row and row[1] else "-",
+                        (row[1] if row else None) or "-",
                     )
             elif args.command == "sources":
                 from cli.worker import run_once
@@ -218,6 +233,15 @@ def main(argv=None):
                     resolve(
                         db, args.id, args.action, args.author, args.reason, time.time()
                     )
+            elif args.command == "tasks":
+                total = reopen(db, time.time(), args.id)
+                if not total and not args.all:
+                    print(
+                        "Tarefa inexistente, fora de revisão ou de entrega.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                print(f"{total} tarefa(s) devolvida(s) à fila.")
             elif args.command == "deliveries":
                 from integrations.delivery import reconcile_delivery
 

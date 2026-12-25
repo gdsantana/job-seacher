@@ -263,7 +263,7 @@ def test_completing_profile_can_release_previous_review(scenario):
 
     path, source, profile, state = scenario
     db = connect(path)
-    run_once(db, [source], [dict(profile, accepted_modalities=[])], lambda: NOW)
+    run_once(db, [source], [dict(profile, preferred_cities=[])], lambda: NOW)
     assert count(db, "reviews") == 1 and state["notify"] == 0
     reprocess(db, profile, {source["id"]}, NOW)
     drain(db, [source], [profile], lambda: NOW)
@@ -410,4 +410,300 @@ def test_pipeline_job_is_available_from_read_only_api(scenario, monkeypatch):
         tuple(row) for row in db.execute("SELECT * FROM tasks ORDER BY id")
     ] == tasks_before
     assert (state["ocr"], state["classify"], state["notify"]) == calls_before
+    db.close()
+
+
+def job(db):
+    return json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+
+
+def reviews(db):
+    return [
+        tuple(row)
+        for row in db.execute("SELECT reason,action FROM reviews ORDER BY id")
+    ]
+
+
+def replace_page(state, number, text):
+    """Publish a new PDF whose page has only this text."""
+    with pymupdf.open(stream=state["pdf"], filetype="pdf") as doc:
+        doc.delete_page(number - 1)
+        doc.new_page(number - 1).insert_text((50, 80), text, fontsize=12)
+        state["pdf"] = doc.tobytes()
+
+
+def add_retification(state):
+    with pymupdf.open(stream=state["pdf"], filetype="pdf") as doc:
+        doc[0].insert_text((50, 110), "Retificação")
+        state["pdf"] = doc.tobytes()
+    state["retification"] = True
+
+
+def answer(monkeypatch, **changes):
+    """Make the model return the sample job with these changes."""
+    original = integrations.classify
+
+    def classify(pages, keywords):
+        (item,) = original(pages, keywords)
+        period = next(p["text"] for p in pages if p["page"] == 9)
+        item["evidence"][2]["text"] = period.strip()
+        return [{**item, **changes}]
+
+    monkeypatch.setattr(integrations, "classify", classify)
+
+
+def test_opening_date_releases_the_alert_without_a_new_analysis(scenario, monkeypatch):
+    from cli.worker import run_once
+    from domain.analysis import requeue_opened
+    from storage import claim
+
+    path, source, profile, state = scenario
+    replace_page(state, 9, "Inscrições de 04/01/2027 até 15/01/2027")
+    answer(monkeypatch)
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    assert reviews(db) == [("inscrições futuras", None)] and state["notify"] == 0
+    before = datetime.fromisoformat("2027-01-03T23:59:59-03:00").timestamp()
+    requeue_opened(db, before)
+    assert claim(db, "w", before, stages=["analyze"]) is None
+    calls = state["ocr"], state["classify"]
+    opened = before + 1
+    run_once(db, [source], [profile], lambda: opened)
+    assert reviews(db) == [("inscrições futuras", "reprocessed")]
+    assert state["notify"] == 1 and (state["ocr"], state["classify"]) == calls
+    tasks = count(db, "tasks")
+    requeue_opened(db, opened + 5)
+    assert count(db, "tasks") == tasks
+    db.close()
+
+
+def test_requeue_opened_does_not_repeat_an_unresolved_job(scenario, monkeypatch):
+    from cli.worker import run_once
+    from domain.analysis import requeue_opened
+
+    path, source, profile, state = scenario
+    replace_page(state, 9, "Inscrições de 04/01/2027 até 15/01/2027")
+    answer(monkeypatch)
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    later = NOW + 20 * 86400
+    for step in range(3):
+        requeue_opened(db, later + step)
+        db.execute("UPDATE tasks SET state='completed' WHERE state='pending'")
+    assert (
+        db.execute("SELECT count(*) FROM tasks WHERE stage='analyze'").fetchone()[0]
+        == 2
+    )
+    db.close()
+
+
+def test_extended_deadline_can_be_approved_without_second_alert(scenario, monkeypatch):
+    from cli.review import resolve
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    assert state["notify"] == 1
+    replace_page(state, 9, "Inscrições de 10/12/2026 até 29/01/2027")
+    answer(monkeypatch, deadline="2027-01-29")
+    run_once(db, [source], [profile], lambda: NOW)
+    # Reprocessing and a later edit keep a single review, waiting for a person.
+    reprocess(db, profile, {"example"}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    replace_page(state, 2, "Anexo atualizado")
+    run_once(db, [source], [profile], lambda: NOW)
+    assert reviews(db) == [("Alteração de prazo ou publicação", None)]
+    assert job(db)["decision"] == "review" and job(db)["manual_eligible"]
+    resolve(db, 1, "approve", "Operador", "Prorrogado", NOW)
+    assert (job(db)["decision"], job(db)["deadline"]) == ("keep", "2027-01-29")
+    reprocess(db, profile, {"example"}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    assert state["notify"] == 1 and len(reviews(db)) == 1
+    db.close()
+
+
+def test_linked_retification_can_be_approved_and_stays_approved(scenario):
+    from cli.review import resolve
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    add_retification(state)
+    run_once(db, [source], [profile], lambda: NOW)
+    assert job(db)["publication_type"] == "retificacao"
+    resolve(db, 1, "approve", "Operador", "Conferida", NOW)
+    for _ in range(2):
+        assert job(db)["decision"] == "keep"
+        assert job(db)["publication_type"] == "abertura"
+        reprocess(db, profile, {"example"}, NOW)
+        drain(db, [source], [profile], lambda: NOW)
+    assert state["notify"] == 1 and reviews(db) == [
+        ("Alteração de prazo ou publicação", "approve")
+    ]
+    db.close()
+
+
+def test_original_notice_does_not_undo_a_separate_retification(scenario, monkeypatch):
+    from cli.review import resolve
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    # The retification is another document, silent about the deadline.
+    other = dict(source, id="other")
+    add_retification(state)
+    answer(monkeypatch, deadline=None)
+    run_once(db, [other], [profile], lambda: NOW)
+    assert job(db)["deadline"] == "2027-01-15"
+    resolve(db, 1, "approve", "Operador", "Conferida", NOW)
+    reprocess(db, profile, {"example", "other"}, NOW)
+    drain(db, [source, other], [profile], lambda: NOW)
+    assert job(db)["decision"] == "keep" and len(reviews(db)) == 1
+    assert state["notify"] == 1
+    db.close()
+
+
+def test_unlinked_retification_cannot_be_approved(scenario):
+    from cli.review import resolve
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    add_retification(state)
+    run_once(db, [source], [profile], lambda: NOW)
+    reprocess(db, profile, {"example"}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    assert job(db)["manual_eligible"] is False
+    with pytest.raises(ValueError):
+        resolve(db, 1, "approve", "Operador", "Conferida", NOW)
+    db.close()
+
+
+def test_notice_without_deadline_is_approved_once(scenario, monkeypatch):
+    from cli.review import resolve
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    answer(monkeypatch, deadline=None)
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    assert reviews(db) == [("prazo ausente", None)]
+    resolve(db, 1, "approve", "Operador", "Confirmado por telefone", NOW)
+    reprocess(db, profile, {"example"}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    assert job(db)["decision"] == "keep" and state["notify"] == 0
+    assert reviews(db) == [("prazo ausente", "approve")]
+    db.close()
+
+
+@pytest.mark.parametrize("useless", ["empty", "invalid"])
+def test_useless_answer_is_asked_again_only_on_reprocess(
+    scenario, monkeypatch, useless
+):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    original = integrations.classify
+    calls = []
+
+    def classify(pages, keywords):
+        calls.append(True)
+        items = original(pages, keywords)
+        if len(calls) > 1:
+            return items
+        return [] if useless == "empty" else [{**items[0], "city": "Canoas"}]
+
+    monkeypatch.setattr(integrations, "classify", classify)
+    db = connect(path)
+    for _ in range(2):
+        run_once(db, [source], [profile], lambda: NOW)
+    assert len(calls) == 1 and count(db, "jobs") == 0
+    ((reason, action),) = reviews(db)
+    assert action is None
+    assert ("Hermes" if useless == "empty" else "city sem evidência") in reason
+    for _ in range(2):
+        reprocess(db, profile, {"example"}, NOW)
+        drain(db, [source], [profile], lambda: NOW)
+    assert len(calls) == 2 and state["notify"] == 1
+    assert reviews(db) == [(reason, "reprocessed")]
+    db.close()
+
+
+def test_malformed_model_output_is_retried_and_reopened(scenario):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    state["hermes_failure"] = True
+    run_once(db, [source], [profile], lambda: NOW)
+    for step in range(1, 8):
+        drain(db, [source], [profile], lambda step=step: NOW + step * 3600)
+
+    def analysis():
+        return tuple(
+            db.execute(
+                "SELECT state,attempts,last_error FROM tasks WHERE stage='analyze'"
+            ).fetchone()
+        )
+
+    assert state["classify"] == 5
+    assert analysis() == ("review", 5, "RetryableError")
+    state["hermes_failure"] = False
+    run_once(db, [source], [profile], lambda: NOW + 9 * 3600)
+    assert analysis()[:2] == ("completed", 1) and state["notify"] == 1
+    db.close()
+
+
+@pytest.mark.parametrize(("asked", "wait"), [(5, 30), (600, 600)])
+def test_model_retry_respects_the_requested_wait(scenario, monkeypatch, asked, wait):
+    from cli.worker import run_once
+
+    path, source, profile, _ = scenario
+
+    def busy(*_):
+        raise integrations.RetryableError("ocupado", retry_after=float(asked))
+
+    monkeypatch.setattr(integrations, "classify", busy)
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    task = db.execute("SELECT next_run FROM tasks WHERE stage='analyze'").fetchone()
+    assert task[0] == NOW + wait
+    db.close()
+
+
+def test_partial_reading_without_hints_goes_to_review(scenario, monkeypatch):
+    from cli.worker import run_once
+
+    path, source, profile, state = scenario
+    page = {"page": 1, "text": "Edital 42/2026", "method": "ocr_partial"}
+    monkeypatch.setattr(extraction, "extract", lambda *_: [page])
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    assert reviews(db) == [("Leitura parcial do documento", None)]
+    # A complete reading of the next version answers the question.
+    page["method"] = "ocr"
+    replace_page(state, 2, "Nova versão")
+    run_once(db, [source], [profile], lambda: NOW)
+    assert reviews(db) == [("Leitura parcial do documento", "reprocessed")]
+    assert state["classify"] == 0
+    db.close()
+
+
+def test_job_under_an_older_identity_is_rekeyed(scenario):
+    from cli.worker import drain, run_once
+
+    path, source, profile, state = scenario
+    db = connect(path)
+    run_once(db, [source], [profile], lambda: NOW)
+    stored = job(db)
+    key = stored["identity_key"]
+    stored.update(identity_key="old", employer="Prefeitura Municipal de Exemplo")
+    db.execute("UPDATE jobs SET identity_key='old',data=?", (json.dumps(stored),))
+    reprocess(db, profile, {"example"}, NOW)
+    drain(db, [source], [profile], lambda: NOW)
+    assert count(db, "jobs") == 1 and state["notify"] == 1
+    assert db.execute("SELECT identity_key FROM jobs").fetchone()[0] == key
     db.close()

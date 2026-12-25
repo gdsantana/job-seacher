@@ -114,3 +114,82 @@ def test_prefeitura_structured_urls(tmp_path):
         with pytest.raises(ValueError):
             validate()
         source[key] = original
+
+
+def gupy_config(tmp_path, **fields):
+    import yaml
+
+    data = yaml.safe_load((ROOT / "config/sources.yaml").read_text())
+    source = next(s for s in data["sources"] if s["id"] == "gupy")
+    source.update(fields)
+    (tmp_path / "sources.yaml").write_text(yaml.safe_dump(data))
+    (tmp_path / "profiles.yaml").write_text((ROOT / "config/profiles.yaml").read_text())
+    return load_config(tmp_path, {"firecrawl": object()})
+
+
+def test_several_gupy_boards_are_accepted(tmp_path):
+    boards = ["https://oralsin.gupy.io/", "https://outra.gupy.io/"]
+    domains = ["oralsin.gupy.io", "outra.gupy.io"]
+    sources, _ = gupy_config(tmp_path, boards=boards, allowed_domains=domains)
+    assert next(s for s in sources if s["id"] == "gupy")["boards"] == boards
+
+
+@pytest.mark.parametrize(
+    "boards",
+    [
+        [],
+        "https://oralsin.gupy.io/",
+        ["https://oralsin.gupy.io/", "https://outra.gupy.io/"],
+        ["https://oralsin.gupy.io/", "https://*.gupy.io/"],
+        ["https://oralsin.gupy.io/"] * 2,
+        ["https://oralsin.gupy.io/jobs"],
+        ["http://oralsin.gupy.io/"],
+        [None],
+    ],
+)
+def test_invalid_gupy_boards(tmp_path, boards):
+    with pytest.raises(ValueError, match="boards"):
+        gupy_config(tmp_path, boards=boards)
+
+
+def test_threshold_message_uses_current_names(tmp_path):
+    (tmp_path / "sources.yaml").write_text((ROOT / "config/sources.yaml").read_text())
+    (tmp_path / "profiles.yaml").write_text(
+        (ROOT / "config/profiles.yaml")
+        .read_text()
+        .replace("keep_threshold: 60", "keep_threshold: 30")
+    )
+    with pytest.raises(ValueError, match="review < keep <= notify"):
+        load_config(tmp_path, {"firecrawl": object()})
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [
+        ("Dentista", True),
+        ("Dentista Responsável Técnico", True),
+        ("Dentista Avaliador (a)", True),
+        ("Cirurgiã-Dentista", True),
+        ("CIRURGIÃO DENTISTA - ESF", True),
+        ("Odontóloga", True),
+        ("Ortodontista", True),
+        ("Endodontista", True),
+        ("Implantodontista", True),
+        ("Periodontista", True),
+        ("Protesista", True),
+        ("Professor de Odontologia", True),
+        ("Auxiliar de Cirurgião-Dentista", False),
+        ("Auxiliar em Saúde Bucal - Odontologia", False),
+        ("Técnica em Saúde Bucal (Odontologia)", False),
+        ("Recepcionista de clínica de odontologia", False),
+        ("Assistente de Dentista", False),
+        ("Ortoprotesista", False),
+        ("Enfermeiro", False),
+    ],
+)
+def test_shipped_profile_matches_dentists_only(role, expected):
+    from domain.ingest import matches_profile
+
+    _, (profile,) = load_config(ROOT / "config", {"firecrawl": object()})
+    assert matches_profile({"role": role}, profile) is expected
+    assert set(profile["priority_keywords"]) <= set(profile["keywords"])

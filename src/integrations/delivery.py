@@ -71,6 +71,13 @@ def schedule(db, job_id, now, *, approved_data=None, approved_profiles=None):
                 "SELECT 1 FROM tasks WHERE stage='deliver' AND key=? AND state='completed' AND json_extract(payload,'$.approved_hash') IS NOT NULL LIMIT 1",
                 (str(old["id"]),),
             ).fetchone()
+        ) or (
+            # A collected job suspended before any attempt is eligible once more.
+            old
+            and old["state"] == "review"
+            and old["attempts"] == 0
+            and approved_data is None
+            and job.get("ingest_origin") == "firecrawl"
         ):
             db.execute(
                 "UPDATE deliveries SET state='pending',reason=NULL WHERE id=?",
@@ -138,7 +145,7 @@ def dispatch(db, task, clock, profiles=None, source=None):
             )
             return
         if (
-            "approved_hash" in payload
+            ("approved_hash" in payload or job.get("ingest_origin"))
             and source is not None
             and _url(job.get("source_url"), source.get("allowed_domains", [])) is None
         ):
@@ -234,9 +241,10 @@ def dispatch(db, task, clock, profiles=None, source=None):
                 (delivery["id"],),
             )
         return
-    except integrations.RetryableError:
+    except integrations.RetryableError as exc:
+        delay = None if exc.retry_after is None else max(30, exc.retry_after)
         with transaction(db):
-            fail(db, task, clock(), "Falha temporária")
+            fail(db, task, clock(), "Falha temporária", delay=delay)
             state = db.execute(
                 "SELECT state FROM tasks WHERE id=?", (task["id"],)
             ).fetchone()["state"]
@@ -276,7 +284,10 @@ def _uncertain(db, task, now):
 
 
 def reconcile_delivery(db, delivery_id, now, reference, author, reason):
-    """Resolve uncertain delivery with remote ID or documented proven absence."""
+    """Resolve uncertain delivery with remote ID or documented proven absence.
+
+    A pending delivery is accepted only with the ID of a message already sent.
+    """
     if (
         not isinstance(author, str)
         or not author.strip()
@@ -292,15 +303,34 @@ def reconcile_delivery(db, delivery_id, now, reference, author, reason):
         delivery = db.execute(
             "SELECT * FROM deliveries WHERE channel='discord' AND id=?", (delivery_id,)
         ).fetchone()
-        if delivery is None or delivery["state"] not in ("uncertain", "sending"):
+        if delivery is None or delivery["state"] not in (
+            "uncertain",
+            "sending",
+            "pending",
+        ):
             raise ValueError("Entrega não está incerta")
+        if delivery["state"] == "pending":
+            # A restored backup may hold alerts that were already sent.
+            if reference is None:
+                raise ValueError("Entrega pendente exige a referência da mensagem")
+            db.execute(
+                "UPDATE tasks SET state='uncertain',updated_at=? WHERE stage='deliver' AND key=? AND state='pending'",
+                (now, str(delivery_id)),
+            )
         task = db.execute(
             "SELECT id FROM tasks WHERE stage='deliver' AND key=? AND state='uncertain'",
             (str(delivery_id),),
         ).fetchone()
-        if task is None:
+        if task is not None:
+            reconcile(db, task["id"], now, confirmed=reference is not None)
+        elif (
+            delivery["state"] != "pending"
+            or db.execute(
+                "SELECT 1 FROM tasks WHERE stage='deliver' AND key=? AND state IN ('running','sending')",
+                (str(delivery_id),),
+            ).fetchone()
+        ):
             raise ValueError("Reserva ainda não está incerta")
-        reconcile(db, task["id"], now, confirmed=reference is not None)
         db.execute(
             "UPDATE deliveries SET state=?,remote_reference=?,reason=? WHERE id=?",
             ("confirmed" if reference else "pending", reference, reason, delivery_id),

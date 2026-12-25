@@ -125,3 +125,71 @@ def test_zero_score_cannot_be_approved(db):
     db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
     with pytest.raises(ValueError):
         resolve(db, 1, "approve", "Operador", "Verificado", 1)
+
+
+def change(db, **changes):
+    job = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    job.update(changes)
+    db.execute("UPDATE jobs SET data=?", (json.dumps(job),))
+
+
+def test_operator_vouches_for_an_ingested_job_without_deadline(tmp_path):
+    from domain.config import load_config
+    from domain.ingest import ingest
+
+    _, profiles = load_config("config", {"firecrawl": object()})
+    item = {
+        "source_id": "sesc_rs",
+        "external_id": "1",
+        "source_url": "https://www.trabalhenosistema.com.br/vaga/vagas-disponiveis/1",
+        "publication_type": "abertura",
+        "role": "Dentista",
+        "employer": "SESC",
+        "city": "Porto Alegre",
+        "state": "RS",
+        "deadline": None,
+        "collected_at": "2026-12-18T10:00:00-03:00",
+    }
+    db = connect(tmp_path / "ingested")
+    ingest(db, [item], profiles, origin="firecrawl")
+    (review,) = list_pending(db)
+    resolve(db, review["id"], "approve", "Operador", "Confirmado", 1_797_600_000)
+    row = db.execute("SELECT reason,action FROM reviews").fetchone()
+    assert tuple(row) == ("prazo ausente", "approve")
+    job = json.loads(db.execute("SELECT data FROM jobs").fetchone()[0])
+    assert job["decision"] == "keep"
+    assert db.execute("SELECT count(*) FROM deliveries").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"deadline": "2020-01-01"},
+        {"registration_open": False, "deadline": None},
+        {"registration_start": "2098-01-01"},
+        {"publication_type": "resultado"},
+        {"decision": "archive"},
+    ],
+)
+def test_closed_future_and_archived_jobs_are_still_refused(db, changes):
+    change(db, **changes)
+    with pytest.raises(ValueError):
+        resolve(db, 1, "approve", "Operador", "Conferido", 1_800_000_000)
+    assert db.execute("SELECT action FROM reviews").fetchone()[0] is None
+
+
+@pytest.mark.parametrize(
+    ("state", "accepted"), [("review", True), ("uncertain", False), ("sending", False)]
+)
+def test_only_unconfirmed_sends_block_approval(db, state, accepted):
+    db.execute(
+        "INSERT INTO deliveries(job_id,channel,event,state) VALUES(1,'discord','opening',?)",
+        (state,),
+    )
+    if accepted:
+        resolve(db, 1, "approve", "Operador", "Conferido", 1)
+    else:
+        with pytest.raises(ValueError):
+            resolve(db, 1, "approve", "Operador", "Conferido", 1)
+    assert db.execute("SELECT state FROM deliveries").fetchone()[0] == state
+    assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0

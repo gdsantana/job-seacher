@@ -23,4 +23,6 @@ cp deploy/.env.example "$stage/.env.example"
 mkdir "$stage/config"
 cp config/sources.yaml config/profiles.yaml "$stage/config/"
 printf '%s\n' "$tag" > "$stage/version"
-tar -C "$stage" -czf "$out/job-searcher-deploy.tar.gz" compose.yml update-homelab.sh version .env.example config/sources.yaml config/profiles.yaml
+# Sem isto, o tar do macOS inclui entradas ._* e o instalador recusa o pacote.
+export COPYFILE_DISABLE=1
+tar --no-xattrs -C "$stage" -czf "$out/job-searcher-deploy.tar.gz" compose.yml update-homelab.sh version .env.example config/sources.yaml config/profiles.yaml

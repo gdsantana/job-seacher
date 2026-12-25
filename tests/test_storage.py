@@ -1,19 +1,26 @@
 import json
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from storage import (
+    HEARTBEAT_LIMIT,
+    HEARTBEATS,
+    beat,
     claim,
     complete,
     connect,
     enqueue,
     fail,
+    is_alive,
+    job_by_identity,
     mark_sending,
     reconcile,
     recover_expired,
     renew,
+    reopen,
     transaction,
 )
 
@@ -134,3 +141,87 @@ def test_send_uncertainty_and_retry(tmp_path):
     task = claim(db, "b", 72)
     fail(db, task, 73, "temporary", max_attempts=3)
     assert db.execute("SELECT state FROM tasks").fetchone()[0] == "review"
+
+
+def test_reopen_never_touches_deliveries_or_unfinished_sends():
+    db = connect(":memory:")
+    for stage, state in (
+        ("fetch", "review"),
+        ("deliver", "review"),
+        ("deliver", "uncertain"),
+        ("deliver", "sending"),
+        ("extract", "completed"),
+        ("analyze", "review"),
+    ):
+        task_id = enqueue(db, stage, state, {}, 0)
+        db.execute("UPDATE tasks SET state=?,attempts=5 WHERE id=?", (state, task_id))
+
+    def untouched():
+        return [
+            tuple(r) for r in db.execute("SELECT * FROM tasks WHERE id IN (2,3,4,5)")
+        ]
+
+    before = untouched()
+    assert [reopen(db, 9, task_id) for task_id in range(2, 6)] == [0, 0, 0, 0]
+    enqueue(db, "deliver", "review", {"new": 1}, 9, reopen=True)
+    assert reopen(db, 9, 1) == 1 and reopen(db, 9) == 1
+    assert untouched() == before
+    task = claim(db, "w", 9, stages=["fetch"])
+    assert (task["id"], task["attempts"]) == (1, 1)
+
+
+def test_enqueue_reopen_replaces_payload_but_keeps_pending_backoff():
+    db = connect(":memory:")
+    task_id = enqueue(db, "analyze", "1", {"a": 1}, 0)
+    fail(db, claim(db, "w", 0), 0, "temporary")
+    assert enqueue(db, "analyze", "1", {"a": 2}, 1, reopen=True) == task_id
+    row = db.execute("SELECT * FROM tasks").fetchone()
+    assert (row["payload"], row["attempts"], row["next_run"]) == ('{"a": 2}', 1, 30)
+    fail(db, claim(db, "w", 30), 31, "permanent", max_attempts=1)
+    enqueue(db, "analyze", "1", {"a": 3}, 40)
+    assert db.execute("SELECT state FROM tasks").fetchone()[0] == "review"
+    enqueue(db, "analyze", "1", {"a": 3}, 40, reopen=True)
+    row = db.execute("SELECT * FROM tasks").fetchone()
+    assert (row["state"], row["attempts"], row["next_run"]) == ("pending", 0, 40)
+
+
+def test_older_identity_prefers_the_job_already_sent():
+    db = connect(":memory:")
+    for key, data in (
+        ("a", {"notice_id": "1", "identity_key": "a"}),
+        ("b", {"notice_id": "1", "identity_key": "b"}),
+        ("c", {"notice_id": "1", "external_id": "9"}),
+        ("d", {"notice_id": "2"}),
+    ):
+        db.execute(
+            "INSERT INTO jobs(identity_key,data) VALUES(?,?)", (key, json.dumps(data))
+        )
+    db.execute("INSERT INTO jobs(identity_key,data) VALUES('x','invalid')")
+    db.execute(
+        "INSERT INTO deliveries(job_id,channel,event,state) VALUES(2,'discord','opening','confirmed')"
+    )
+
+    def identify(job):
+        return "new" + job["notice_id"]
+
+    assert job_by_identity(db, "new1", identify)["id"] == 2
+    keys = [r[0] for r in db.execute("SELECT identity_key FROM jobs ORDER BY id")]
+    assert keys == ["a", "new1", "c", "d", "x"]
+    assert json.loads(job_by_identity(db, "new1", identify)["data"]) == {
+        "notice_id": "1",
+        "identity_key": "new1",
+    }
+    assert job_by_identity(db, "new3", identify) is None
+
+
+def test_health_requires_a_recent_beat_of_every_loop(tmp_path):
+    path = tmp_path / "jobs.sqlite"
+    now = 10_000
+    for name in HEARTBEATS:
+        assert not is_alive(path, now)
+        beat(path, name)
+        os.utime(path.with_name(f"jobs.sqlite.{name}.heartbeat"), (now, now))
+    assert is_alive(path, now + HEARTBEAT_LIMIT)
+    assert not is_alive(path, now + HEARTBEAT_LIMIT + 1)
+    beat(tmp_path / "missing" / "db", "worker")
+    assert not path.exists()

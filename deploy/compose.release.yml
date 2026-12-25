@@ -1,14 +1,24 @@
 name: job-searcher
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   collector:
     image: ghcr.io/gdsantana/job-searcher-backend:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
     restart: unless-stopped
     command: ["serve"]
+    cpus: ${COLLECTOR_CPUS:-2}
+    mem_limit: 2g
+    logging: *logging
     environment:
       HERMES_URL: ${HERMES_URL:-}
       HERMES_MODEL: ${HERMES_MODEL:-}
       HERMES_KEY: ${HERMES_KEY:-}
+      HERMES_TIMEOUT: ${HERMES_TIMEOUT:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       FIRECRAWL_URL: http://api:3002
     volumes:
@@ -18,15 +28,19 @@ services:
       - default
       - firecrawl
     healthcheck:
-      test: ["CMD", "python", "-c", "import sqlite3; db=sqlite3.connect('file:/app/data/jobs.sqlite?mode=ro', uri=True, timeout=2); assert db.execute(\"select name from sqlite_master where type='table' and name='jobs'\").fetchone(); db.close()"]
+      test: ["CMD", "job-searcher", "health"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 60s
+
   jobs-api:
     image: ghcr.io/gdsantana/job-searcher-backend:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
     restart: unless-stopped
     command: ["api", "--host", "0.0.0.0"]
+    cpus: 1
+    mem_limit: 256m
+    logging: *logging
     volumes:
       - collector_data:/app/data:ro
       - ./config:/app/config:ro
@@ -40,6 +54,9 @@ services:
   web:
     image: ghcr.io/gdsantana/job-searcher-web:${JOB_SEARCHER_VERSION:?Set JOB_SEARCHER_VERSION}
     restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 128m
+    logging: *logging
     ports:
       - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_HOST_PORT:-4100}:8080"
     depends_on:

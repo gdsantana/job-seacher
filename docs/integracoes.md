@@ -44,7 +44,7 @@ O coletor chama `POST /v1/chat/completions` no CT 106 com autenticação Bearer,
 }
 ```
 
-**Validação.** Conferir término completo, JSON, tipos, datas e evidências antes de aceitar. Uma resposta truncada, um trecho inexistente ou uma lista vazia em conflito com evidências fortes abre revisão. A URL, a versão, o método de leitura, a pontuação e o destino vêm do coletor. Uma falha de transporte do Hermes mantém a análise pendente.
+**Validação.** Conferir término completo, JSON, tipos, datas e evidências antes de aceitar. Cercas de código e texto curto em volta de um único objeto JSON são tolerados. Uma resposta truncada ou malformada é repetida até cinco vezes antes da revisão. Um trecho inexistente ou uma lista vazia em conflito com evidências fortes abre revisão. O tempo de leitura padrão é de 180 segundos, ajustável por `HERMES_TIMEOUT` entre 30 e 240. A URL, a versão, o método de leitura, a pontuação e o destino vêm do coletor. Uma falha de transporte do Hermes mantém a análise pendente.
 
 A consulta opcional `recommend` usa o mesmo serviço para ordenar candidatos locais e pode enfileirar alertas elegíveis quando explicitamente solicitado. Os campos enviados e as condições estão no [guia de ingestão](ingestao.md).
 
@@ -52,9 +52,13 @@ A consulta opcional `recommend` usa o mesmo serviço para ordenar candidatos loc
 
 Usar um único webhook do coletor para o canal escolhido. O gateway pessoal do Hermes não deve reenviar a mesma mensagem. A [API de webhooks do Discord](https://docs.discord.com/developers/resources/webhook#execute-webhook) permite solicitar confirmação com `wait=true`. Proposta — gravar o ID retornado e impedir menções automáticas com `allowed_mentions: {"parse": []}`. Usar o link verificado da fonte e texto limitado, sem conteúdo bruto de páginas.
 
-> **Odontopediatria · Prefeitura Exemplo · Porto Alegre/RS**\
-> Inscrições até 15/01/2027. Prioridade pelo cargo, cidade e modalidade presencial.\
-> [Consultar edital 42/2026](https://example.org/edital-42.pdf)
+> Cirurgião-dentista · Odontopediatria · Prefeitura Exemplo · Porto Alegre · RS\
+> Prazo: 15/01/2027\
+> Modalidade: presencial\
+> Prioridade: cargo +50, cidade +30, modalidade +20\
+> https://example.org/edital-42.pdf
+
+Em limite de taxa, a nova tentativa respeita o tempo pedido pelo Discord, com mínimo de 30 segundos.
 
 Enviar diretamente após confirmar que a decisão continua sendo `notify`, a inscrição ainda está vigente e não há revisão pendente. Testes automatizados usam um destino simulado. A ativação real depende de preferências e canal confirmados. Se faltar confirmação, [reconciliar a entrega](persistencia.md) antes de reenviar.
 

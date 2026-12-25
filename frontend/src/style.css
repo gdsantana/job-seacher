@@ -53,6 +53,10 @@ article .rt-Button { width: 100%; margin-top: 20px; font-size: 14px }
 .empty { text-align: center; padding: 80px 10px; color: var(--gray-11) }
 .empty h2 { color: var(--gray-12); margin: 12px 0 8px }
 .empty p { margin-bottom: 20px }
+.collected { margin-top: 4px; color: var(--gray-11); font-size: 14px }
+.notices:not(:empty) { margin-bottom: 16px; overflow-wrap: anywhere }
+.hidden-note { margin: -24px 0 48px; color: var(--gray-11); font-size: 13px }
+.empty + .hidden-note { margin-top: 0; text-align: center }
 @media (max-width: 920px) {
   .wrap { padding-inline: 18px }
   .intro { align-items: stretch; flex-direction: column; margin: 28px 0 12px }
@@ -71,7 +75,7 @@ article .rt-Button { width: 100%; margin-top: 20px; font-size: 14px }
   .statuses span { padding: 0 4px; font-size: 11px }
   .list button[aria-pressed=true] { background: white; box-shadow: none }
   .list button[aria-pressed=true] strong { color: var(--gray-12) }
-  main:not(.reading) article, .reading .intro, .reading .statuses, .reading .list { display: none }
+  main:not(.reading) article, .reading .intro, .reading .statuses, .reading .list, .reading .notices, .reading .hidden-note { display: none }
   #back { display: flex; padding: 6px 0; margin-bottom: 18px; color: var(--accent-11); font-size: 14px }
 }
 @media (max-width: 520px) {

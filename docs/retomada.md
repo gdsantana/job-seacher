@@ -2,6 +2,19 @@
 
 O [índice](../README.md) descreve o escopo. Use `git log -12 --oneline` para localizar os marcos locais e `git status --short` para conferir trabalho pendente. Não há publicação automática dos commits.
 
+## Estado em 24/12/2026
+
+A release v0.2.0 está publicada. As correções abaixo estão na árvore de trabalho, ainda sem release, e foram verificadas somente com respostas simuladas.
+
+- Fontes estruturadas pontuam e geram alertas. Modalidade ausente não bloqueia o alerta, e falhas de itens não descartam o lote.
+- O fluxo documental aceita editais sem modalidade, reavalia inscrições futuras e permite aprovar prazo alterado ou ausente.
+- Tarefas esgotadas podem ser reabertas, e `job-searcher health` verifica o progresso do agendador.
+- O painel mostra a última coleta e as fontes com falha. O CI em PRs e o backup diário estão descritos em [deploy](deploy.md).
+
+Após atualizar uma instalação com dados, execute `profiles reprocess odontologia` uma vez para recuperar editais retidos pelas regras antigas. Isso gera novas chamadas ao Hermes e pode liberar alertas se o webhook estiver configurado.
+
+Pendências: validar com três a cinco editais reais, OCR com Tesseract real, imagens e limites em Docker, isolamento do Hermes e da saída do Firecrawl. Faltam fontes públicas para Vila Nova e UPAs. O modo estruturado da Prefeitura lê apenas o edital 044/2026, já encerrado.
+
 ## Estado em 20/12/2026
 
 O backend guarda oportunidades no SQLite v3. A API é somente leitura e as migrações v1 e v2 são executadas por `init-db`, inclusive para decisões legadas, sem criar entregas. As fontes distribuídas continuam desativadas. Integrações reais Hermes e Discord não foram testadas.
@@ -73,7 +86,7 @@ Os testes de ponta a ponta simulam a coleta, o OCR, Hermes e Discord. O SQLite �
 
 ## Operação e recuperação
 
-1. Ajustar [fontes](../config/sources.yaml) e [perfis](../config/profiles.yaml). Manter as fontes desativadas durante `sources test`. Confirmar cidades, modalidades e canal. Enquanto `accepted_modalities` estiver vazio, a regra mantém oportunidades plausíveis em revisão.
+1. Ajustar [fontes](../config/sources.yaml) e [perfis](../config/profiles.yaml). Manter as fontes desativadas durante `sources test`. Confirmar cidades, modalidades e canal. `accepted_modalities` vazio aceita qualquer modalidade.
 2. O banco padrão é `data/jobs.sqlite`. Usar `--config DIRETORIO` e `--db CAMINHO` antes do subcomando para testar em outro local. O agendador lê configuração na inicialização. Reiniciar o serviço depois de mudar o YAML.
 3. Usar variáveis de ambiente no host. Para Compose, copiar [deploy/.env.example](../deploy/.env.example) para `deploy/.env` somente se ainda não existir. Manter os valores fora do Git. `HERMES_URL` é o endereço base sem o caminho da API. O coletor espera modelo e chave do Hermes e, separadamente, o webhook do Discord. A ausência de um grupo de variáveis mantém aquela etapa pendente. Configurá-las pode liberar trabalho acumulado.
 4. Após as validações, iniciar o [Firecrawl](firecrawl.md), habilitar uma fonte e iniciar `uv run job-searcher serve` ou `docker compose -f deploy/compose.yaml up -d --build`. Usar apenas uma instância do agendador por banco. No Compose, executar comandos operacionais com `docker compose -f deploy/compose.yaml exec collector job-searcher status` para acessar o mesmo volume.
@@ -89,7 +102,7 @@ uv run job-searcher review archive 13 --author operador --reason "Inscrições e
 uv run job-searcher deliveries reconcile 7 --reference ID_REMOTO --author operador --reason "Mensagem conferida no Discord"
 ```
 
-Usar o ID correspondente ao tipo exibido por `review list`. Somente o tipo `review` admite aprovação ou arquivamento. A aprovação exige elegibilidade e não cria prioridade. O tipo `delivery` exige conferência do canal e do registro remoto. Usar `--absent` no lugar de `--reference` somente ao comprovar ausência. Uma tarefa com falha permanente requer diagnóstico. A CLI ainda não oferece reabertura genérica de tarefas em revisão.
+Usar o ID correspondente ao tipo exibido por `review list`. Somente o tipo `review` admite aprovação ou arquivamento. A aprovação exige elegibilidade e não cria prioridade. Ela é aceita para prazo alterado ou ausente, mas não para inscrição encerrada ou ainda não aberta. O tipo `delivery` exige conferência do canal e do registro remoto. Usar `--absent` no lugar de `--reference` somente ao comprovar ausência. Uma tarefa com falha permanente requer diagnóstico. Depois de corrigir a causa, usar `tasks retry ID` para reabri-la.
 
 ## Limites antes do piloto
 

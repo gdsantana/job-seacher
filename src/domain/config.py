@@ -11,6 +11,7 @@ import yaml
 from bs4 import BeautifulSoup
 
 _ID = re.compile(r"^[a-z][a-z0-9_]*$")
+GUPY_BOARD = re.compile(r"https://[a-z0-9-]+\.gupy\.io/")
 _SOURCE_KEYS = {
     "id",
     "name",
@@ -29,6 +30,7 @@ _SOURCE_KEYS = {
     "structured",
     "notice_url",
     "schedule_url",
+    "boards",
 }
 _PROFILE_KEYS = {
     "id",
@@ -162,6 +164,16 @@ def load_config(directory, adapters):
             if not isinstance(adapter, str) or adapter not in adapters:
                 _fail(f"{where}.adapter", "adaptador desconhecido")
             _public_url(url, domains, f"{where}.listing_url")
+        if "boards" in src:
+            boards = src["boards"]
+            if sid != "gupy" or not isinstance(boards, list) or not boards:
+                _fail(f"{where}.boards", "lista de portais aceita somente na Gupy")
+            for board in boards:
+                _public_url(board, domains, f"{where}.boards")
+                if not GUPY_BOARD.fullmatch(board):
+                    _fail(f"{where}.boards", "use https://EMPRESA.gupy.io/")
+            if len(set(boards)) != len(boards) or url not in boards:
+                _fail(f"{where}.boards", "inclua listing_url e não repita portais")
         if "structured" in src and type(src["structured"]) is not bool:
             _fail(f"{where}.structured", "booleano obrigatório")
         if src.get("structured"):
@@ -259,7 +271,7 @@ def load_config(directory, adapters):
             or not thresholds[0] < thresholds[1] <= thresholds[2]
         ):
             _fail(
-                where, "limiares devem satisfazer 0 <= review < import <= notify <= 100"
+                where, "limiares devem satisfazer 0 <= review < keep <= notify <= 100"
             )
     return sources, profiles
 
